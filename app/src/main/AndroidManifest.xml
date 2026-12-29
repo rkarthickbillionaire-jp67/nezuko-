@@ -5,6 +5,7 @@
     <application android:name=".Kox" android:label="KOX Chat" android:allowBackup="false"
         android:theme="@style/Kox" android:icon="@drawable/brand"
         android:usesCleartextTraffic="false" android:allowNativeHeapPointerTagging="true">
+        <provider android:name=".AttachmentProvider" android:authorities="chat.kox.mobile.attachments" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:launchMode="singleTop" android:exported="true"
           android:configChanges="uiMode|screenSize|orientation|keyboardHidden" android:windowSoftInputMode="adjustResize">
             <intent-filter>

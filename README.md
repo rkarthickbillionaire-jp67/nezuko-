@@ -1,10 +1,10 @@
-# KOX Chat for Android · 2.8.1
+# KOX Chat for Android · 2.8.2
 
 Native Kotlin app for Android 8.0 and newer. Android views render the entire app. The client contacts the KOX Chat Vercel API over HTTPS. Neon and media credentials stay on the server. The repository contains the Android client only. Keep the Vercel Git deployment setting disabled for this repository so Android builds do not replace the website.
 
 ## Upgrading from 2.7
 
-The 2.8 release uses the same application ID, `chat.kox.mobile`, with version code 281. Install the signed build over the official signed 2.7 release. Keep your app data. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
+The 2.8.2 release uses the same application ID, `chat.kox.mobile`, with version code 282. Install the signed build over the official signed 2.7 or 2.8 release. Keep your app data. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
 
 ## Release build
 
@@ -47,3 +47,9 @@ Saved copies are independent of chat and server retention. Optional PIN (4 or mo
 ## Tests
 
 JVM and Robolectric tests cover queued message ordering, power mode, encrypted file export, pairing validation, key agreement, authenticated messages, file rules, screen navigation, layouts, notification privacy and routing, PINs, date checks and encrypted local history. Rendered screens are in app/build/screens and use fictional sample messages. Tests do not contact production or emulate a physical phone’s hardware keystore. Validate battery behavior, large files, different screen sizes, accessibility and interrupted transfers on devices before distributing a release build.
+
+## Conversation controls in 2.8.2
+
+Tap the info icon or hold a message to see reactions, Reply, Save, Copy, sent time, available read times and more actions. Tap a highlighted reaction again to remove it. Saved bookmarks are separate from Save on a file card. Save writes a copy to the selected folder. Open with gives the chosen app temporary read access to a single attachment. That app can retain a copy.
+
+The active conversation reuses rows during presence, typing and read updates. Navigation and the compose area stay still. The Latest button returns to the end of a conversation. APK updates keep the same application identity.

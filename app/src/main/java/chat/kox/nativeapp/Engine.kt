@@ -96,7 +96,26 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
             }catch(_:Exception){dirty.set(true)}
         }
     }
-    fun ping(){if(enabled){kick();serial.execute{if(enabled)db.get("rooms",focus)?.let{sync(it)}}}}
+    private val pingPending=java.util.concurrent.atomic.AtomicBoolean()
+    fun ping(){
+        if(!enabled)return
+        kick()
+        if(pingPending.compareAndSet(false,true))serial.execute{
+            pingPending.set(false)
+            val current=focus
+            if(enabled&&current.isNotBlank())db.get("rooms",current)?.let{sync(it)}
+        }
+    }
+    private val receiptWorker=Executors.newSingleThreadExecutor()
+    private val receiptId=java.util.concurrent.atomic.AtomicLong()
+    fun receipts(s:J,seq:Long,done:(List<J>?)->Unit){
+        val ticket=receiptId.incrementAndGet()
+        receiptWorker.execute{
+            if(!enabled||ticket!=receiptId.get()||focus!=s.str("rid"))return@execute
+            val rows=runCatching{api.call("info",obj("seq" to seq),s).arr("readers").rows()}.getOrNull()
+            main.post{if(visible&&ticket==receiptId.get())done(rows)}
+        }
+    }
     fun queue(s:J,d:J){writes.execute{runCatching{enqueue(s,d)}.onFailure{emit("error","Could not save message. Check device storage.")}}}
     fun retry(m:J){
         val mid=m.str("mid")
@@ -130,7 +149,16 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     private var generation=0
     private val active=ConcurrentHashMap.newKeySet<String>()
     private val attempts=ConcurrentHashMap<String,Long>()
-    private fun emit(key:String,value:String=""){ main.post{event?.invoke(key,value)} }
+    private val pendingEvents=ConcurrentHashMap.newKeySet<String>()
+    private fun emit(key:String,value:String=""){
+        if(key=="transfer"||key=="update"){
+            val id=key+value
+            if(pendingEvents.add(id))main.postDelayed({
+                pendingEvents.remove(id)
+                if(visible)event?.invoke(key,value)
+            },if(key=="transfer")65L else 12L)
+        }else main.post{event?.invoke(key,value)}
+    }
     fun <T> task(work:()->T,done:(T)->Unit={}){
         val current=event
         serial.execute{
@@ -146,6 +174,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         }){done()}
     }
     fun forget(rid:String){
+        AttachmentProvider.clear(rid)
         db.remove("binding",rid);db.remove("rooms",rid);db.remove("drafts",rid)
         saved.migrate()
         db.list("out").filter{it.str("rid")==rid}.forEach{db.remove("out",it.str("mid"))}
@@ -178,7 +207,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         require(active.isEmpty()){"Wait for file transfers to finish."}
         api.call("reset",req,db.device())
         generation++
-        saved.clear();db.reset();File(context.filesDir,"parts").deleteRecursively()
+        AttachmentProvider.clear();saved.clear();db.reset();File(context.filesDir,"parts").deleteRecursively()
         progress.clear();attempts.clear();focus=""
     }
     fun enqueue(s:J,d:J){
@@ -265,13 +294,14 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         if(s!=null)try{api.call("stored",obj("items" to A(items)),s)}catch(e:ApiError){if(e.status !in listOf(403,410))throw e}
         for(a in items)db.remove("acks",rid+"/"+a.optLong("seq"))
     }
-    fun download(s:J,m:J,to:Uri?=null,preview:Boolean=false,save:Boolean=false){
+    fun download(s:J,m:J,to:Uri?=null,preview:Boolean=false,save:Boolean=false,external:Boolean=false){
         val file=id(m.getString("file"));val rid=s.str("rid")
-        if(!active.add(file)){if(preview||to!=null)emit("error","Download already in progress. Try again when it finishes.");return}
+        if(!active.add(file)){if(preview||external||save||to!=null)emit("error","Download already in progress. Try again when it finishes.");return}
         transfers.execute{
             try{
                 media.transfer(s,m,false){progress[file]="Receiving $it%";emit("transfer",rid)}
                 task({if(db.get(rid,m.optLong("seq").toString())!=null)acknowledge(m)})
+                if(external)emit("external",m.toString())
                 if(save)emit("saveReady",m.toString())
                 if(preview)emit("preview",m.toString())
                 emit("update",rid)
@@ -340,7 +370,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         try{
             val oldState=s.arr("people").rows().associate{it.str("id") to it.optBoolean("online")}
             val v=api.sync(s,activeRoom,activeRoom&&now()-typing<2300)
-            if(v.optInt("android")>281&&checked==0L){checked=now();emit("updateAvailable")}
+            if(v.optInt("android")>282&&checked==0L){checked=now();emit("updateAvailable")}
             if(s.optBoolean("onlineAlerts")&&!s.optBoolean("muted")&&!activeRoom){
                 val person=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")&&it.optBoolean("online")&&oldState[it.str("id")]==false}
                 if(person!=null)alert(s,"online",s.nameOf(person.str("id"))+" is online")
@@ -420,7 +450,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     }
     fun close(){
         enabled=false;event=null
-        listOf(serial,reader,transfers,sender,writes,binding,unlocking).forEach{it.shutdownNow()}
+        listOf(receiptWorker,serial,reader,transfers,sender,writes,binding,unlocking).forEach{it.shutdownNow()}
         media.close()
     }
 }

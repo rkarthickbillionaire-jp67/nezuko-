@@ -5,9 +5,29 @@ import android.net.Uri
 import android.view.*
 import android.widget.*
 import android.text.InputType
-import android.webkit.MimeTypeMap
 import java.time.*
 import java.time.format.DateTimeFormatter
+
+// Pin only when following the conversation. Restore the same visible row
+// when older messages are inserted or media above it changes height.
+private class ChatScroll(ctx:Context,val lines:LinearLayout):ScrollView(ctx){
+    var stick=false
+    var anchor:View?=null
+    var offset=0
+    var anchorY=0
+    override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int){
+        val wasAtEnd=height>0&&lines.height-scrollY<=height+1
+        super.onLayout(changed,l,t,r,b)
+        val item=anchor
+        if(stick||wasAtEnd&&item==null)scrollTo(0,lines.height)
+        else if(item!=null&&item.parent===lines&&scrollY==anchorY)scrollTo(0,item.top-offset)
+        anchor=null;stick=false
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+        if(oldh>0&&lines.height-scrollY<=oldh+1)stick=true
+        super.onSizeChanged(w,h,oldw,oldh)
+    }
+}
 
 fun MainActivity.room(s:J){
     if(locked)return
@@ -17,9 +37,14 @@ fun MainActivity.room(s:J){
     val peer=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")}?.str("id")?:""
     chatQuery=""
     bar.addView(action("ArrowLeft","Back to chats"){home(previousTab)})
-    bar.addView(avatar(s.title(),if(s.has("group"))s.sub("group").str("photo") else s.sub("photos").str(peer),42).apply{setOnClickListener{infoPage()}})
+    chatIdentity=col().apply{
+        addView(avatar(s.title(),if(s.has("group"))s.sub("group").str("photo") else s.sub("photos").str(peer),42))
+        setOnClickListener{infoPage()}
+    }
+    bar.addView(chatIdentity)
     val titles=col().pad(8,0)
-    titles.addView(label(s.title(),18,true).apply{maxLines=1})
+    chatTitle=label(s.title(),18,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+    titles.addView(chatTitle)
     caption=label("Connecting…",12,false,sub);titles.addView(caption)
     titles.setOnClickListener{infoPage()}
     bar.addView(titles.flex())
@@ -29,21 +54,32 @@ fun MainActivity.room(s:J){
     requests=col().pad(12,0);root.addView(requests)
     val lines=col().pad(12,10)
     timeline=lines
-    val scroll=ScrollView(this).apply{isFillViewport=true;addView(lines,MATCH,WRAP)}
+    val scroll=ChatScroll(this,lines).apply{isFillViewport=true;isSmoothScrollingEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER;addView(lines,MATCH,WRAP)}
     if(prefs.optBoolean("wallpaper",true)){
-        val paper=android.graphics.drawable.BitmapDrawable(resources,BitmapFactory.decodeResource(resources,R.drawable.paper))
+        val paper=android.graphics.drawable.BitmapDrawable(resources,art.wallpaper)
         paper.setTileModeXY(Shader.TileMode.REPEAT,Shader.TileMode.REPEAT)
         paper.alpha=if(light)195 else 145
         scroll.background=paper
     }
-    log=scroll;root.fill(scroll)
-    notice=label("",12,false,sub).pad(14,1)
+    val recent=button("Latest"){scroll.scrollTo(0,lines.height)}.apply{
+        visibility=View.GONE;minHeight=dp(40);pad(16,7);background=glass(surface,24)
+        setCompoundDrawables(symbol("ArrowDown",18,highlight),null,null,null);compoundDrawablePadding=dp(7)
+    }
+    unreadJump=recent
+    scroll.setOnScrollChangeListener{_,_,y,_,_->recent.visibility=if(y+scroll.height<lines.height-dp(96))View.VISIBLE else View.GONE}
+    log=scroll
+    root.fill(FrameLayout(this).apply{
+        addView(scroll,MATCH,MATCH)
+        addView(recent,FrameLayout.LayoutParams(WRAP,WRAP,Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply{bottomMargin=dp(8)})
+    })
+    notice=label("",12,false,sub).pad(14,1).apply{visibility=View.GONE;maxLines=1}
     root.addView(notice)
     quoted=label("",14,true).apply{visibility=View.GONE;pad(18,9);setOnClickListener{reply=null;visibility=View.GONE}}
     root.addView(quoted)
     if(rid !in drafts)db.get("drafts",rid)?.let{drafts[rid]=it.str("text")}
-    val field=field("Message",drafts[rid]?:"",6500)
+    val field=field("Type a message",drafts[rid]?:"",6500)
     editor=field
+    field.background=null;field.pad(6,10)
     field.setSelection(field.length())
     field.isSingleLine=false;field.maxLines=4;field.minLines=1
     field.inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -57,8 +93,10 @@ fun MainActivity.room(s:J){
             if(options.isNotEmpty())options("Mention a member",options)
         }
     }
-    val compose=row().pad(8,10).apply{setBackgroundColor(if(light)0xDFF1F2FA.toInt() else 0xCF10142B.toInt())}
-    compose.addView(action("Plus","Add attachment",false,highlight){attachments()}.apply{background=glass(surface,25)})
+    val compose=row().pad(6,5).apply{
+        background=glass(if(light)Color.WHITE else blend(surface,0xff090e21.toInt(),.37f),33)
+    }
+    compose.addView(action("Plus","Add attachment",false,highlight){attachments()}.apply{background=shape(blend(surface,accent,.18f),26)})
     compose.addView(field,LinearLayout.LayoutParams(0,WRAP,1f).apply{setMargins(dp(6),0,dp(6),0)})
     compose.addView(action("SendHorizontal","Send",true){
         val text=field.text.toString().trim()
@@ -74,7 +112,7 @@ fun MainActivity.room(s:J){
             sendText(d);field.setText("");reply=null;quoted?.visibility=View.GONE
         }
     })
-    root.addView(compose)
+    root.addView(compose,LinearLayout.LayoutParams(MATCH,WRAP).apply{setMargins(dp(10),dp(6),dp(10),dp(8))})
     compose.visibility=if(s.ready())View.VISIBLE else View.GONE
     refreshChat()
     if(engine.enabled&&!engine.power)engine.ping()
@@ -83,10 +121,9 @@ fun MainActivity.sendText(d:J){
     val s=session
     if(!s.ready())return
     d.put("mid",uuid())
-    timeline?.addView(label(d.str("text"),prefs.optInt("size",16),false,Color.WHITE).apply{
-        gravity=Gravity.END;pad(14,9);background=glass(accent);maxWidth=(dm.widthPixels*.75f).toInt()
-    },LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.END})
-    log?.post{log?.fullScroll(View.FOCUS_DOWN)}
+    // Draw one real outbox row as soon as the local write completes.
+    // A second temporary bubble causes a size jump on every send.
+    log?.let{it.scrollTo(0,timeline?.height?:0)}
     engine.queue(s,d)
 }
 fun MainActivity.refreshChat(){
@@ -94,16 +131,28 @@ fun MainActivity.refreshChat(){
     val key=rid
     val n=count
     val wanted=jump
+    val ticket=++chatRead
     engine.read({
+        if(ticket!=chatRead)return@read null
         val s=db.get("rooms",key)
         val messages=db.list(key,n).asReversed().toMutableList()
         if(wanted>0&&messages.none{it.optLong("seq")==wanted})db.get(key,wanted.toString())?.let{messages.add(0,it)}
         val jobs=db.list("out").asReversed().filter{it.str("rid")==key}
-        Triple(s,messages,jobs)
-    }){(room,lines,jobs)->
-        if(target!==timeline)return@read
+        val available=(messages+jobs).filter{it.has("file")&&media.full(it)}.map{it.str("file")}.toSet()
+        val signatures=(messages+jobs).map{it.toString()}
+        Triple(s,messages to jobs,available to signatures)
+    }){result->
+        if(target!==timeline||ticket!=chatRead||result==null)return@read
+        val room=result.first
+        val (lines,jobs)=result.second
+        val (available,signatures)=result.third
         if(room==null){home();return@read}
-        if(room.ready()!=session.ready()||room.title()!=session.title()||room.sub("photos").toString()!=session.sub("photos").toString()||room.sub("group").str("photo")!=session.sub("group").str("photo")){room(room);return@read}
+        if(room.ready()!=session.ready()){room(room);return@read}
+        fun photo(r:J)=if(r.has("group"))r.sub("group").str("photo") else r.sub("photos").str(r.arr("people").rows().firstOrNull{it.str("id")!=r.str("id")}?.str("id")?:"")
+        if(room.title()!=session.title()||photo(room)!=photo(session)){
+            chatTitle?.text=room.title()
+            chatIdentity?.apply{removeAllViews();addView(avatar(room.title(),photo(room),42))}
+        }
         session=room
         val others=room.arr("people").rows().filter{it.str("id")!=room.str("id")}
         val typing=others.firstOrNull{it.optBoolean("typing")}
@@ -119,7 +168,9 @@ fun MainActivity.refreshChat(){
         }
         caption?.setTextColor(if(typing!=null||online>0)highlight else sub)
         val frame=requests!!
-        frame.removeAllViews()
+        val frameKey=listOf(room.str("code"),others.isEmpty(),room.str("pending"),room.str("pinned"),lines.firstOrNull{it.optLong("seq")==room.optLong("pinned")}?.preview())
+        if(frame.tag!=frameKey){
+        frame.tag=frameKey;frame.removeAllViews()
         if(room.optBoolean("host")&&room.str("code").isNotBlank()&&others.isEmpty()){
             frame.addView(row().apply{
                 pad(12,4);background=glass(surface)
@@ -134,42 +185,64 @@ fun MainActivity.refreshChat(){
             val pin=lines.firstOrNull{it.optLong("seq")==room.optLong("pinned")}
             if(pin!=null)frame.addView(label("Pinned   "+safe(pin.preview()),13,true,sub))
         }
+        }
         val oldY=log!!.scrollY;val bottom=oldY+log!!.height>=target.height-dp(95)
-        val until=lines.lastOrNull()?.optLong("seq")?.toString().orEmpty()+jobs.size
+        val until=lines.lastOrNull()?.optLong("seq").toString()+"-"+jobs.lastOrNull()?.str("mid")
         val fresh=latest.isEmpty()||latest!=until
         latest=until
-        target.removeAllViews()
+        val view=log as ChatScroll
+        val anchor=if(!bottom&&wanted==0L)(0 until target.childCount).asSequence()
+            .map{target.getChildAt(it)}.firstOrNull{it is LinearLayout&&it.bottom>oldY} else null
+        val offset=anchor?.top?.minus(oldY)?:0
+        val rows=Rows(target)
         if(!room.ready()){
-            target.addView(label(when(room.str("state")){"closed"->"This room is closed";"rejected"->"Request declined";else->"Waiting for approval"},22,true))
-            if(room.str("state")=="pending")target.addView(button("Cancel request"){engine.change(key,"cancel"){home()}},MATCH,WRAP)
+            rows.put("state",room.str("state")){label(when(room.str("state")){"closed"->"Chat closed";"rejected"->"Request declined";else->"Waiting for approval"},22,true)}
+            if(room.str("state")=="pending")rows.put("cancel"){button("Cancel request"){engine.change(key,"cancel"){home()}}}
         }
-        if(lines.size==count)target.addView(button("Earlier messages"){count+=60;refreshChat()},MATCH,WRAP)
-        target.addView(label("End-to-end encrypted",12,false,sub).apply{gravity=Gravity.CENTER},MATCH,WRAP)
+        if(lines.size==count)rows.put("more"){button("Earlier messages"){count+=60;refreshChat()}}
+        rows.put("lock"){label("End-to-end encrypted",12,false,sub).apply{gravity=Gravity.CENTER}}
         if(lines.isEmpty()&&jobs.isEmpty()&&room.ready()){
-            target.gap(34)
-            target.addView(label(if(others.isEmpty())"Invite someone with your room code" else "Say hello to start the conversation",14,true,sub).apply{gravity=Gravity.CENTER},MATCH,WRAP)
+            rows.put("empty",others.isEmpty()){label(if(others.isEmpty())"Invite someone with your room code" else "Say hello to start the conversation",14,true,sub).apply{gravity=Gravity.CENTER;pad(12,34)}}
         }
         var day=""
         var selected:View?=null
         val bySeq=lines.associateBy{it.optLong("seq")}
-        for(m in lines+jobs){
+        val once=LocalDate.now()
+        val zone=ZoneId.systemDefault()
+        val fmt=DateTimeFormatter.ofPattern("HH:mm")
+        val oldestSeen=others.minOfOrNull{it.optLong("seen")}?:0L
+        for((position,m) in (lines+jobs).withIndex()){
             val mine=m.str("sender")==room.str("id")
-            val date=runCatching{Instant.parse(m.str("sent")).atZone(ZoneId.systemDefault()).toLocalDate()}.getOrNull()
-            val title=if(date==null||date==LocalDate.now())"Today" else date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+            val seq=m.optLong("seq")
+            val whenSent=runCatching{Instant.parse(m.str("sent")).atZone(zone)}.getOrNull()
+            val date=whenSent?.toLocalDate()
+            val title=if(date==null||date==once)"Today" else date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
             if(title!=day){
                 day=title
-                target.addView(label(day,12,true,sub).apply{background=shape(surface,16);pad(13,6)},LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.CENTER_HORIZONTAL;setMargins(0,dp(9),0,dp(12))})
+                rows.put("day:$day:$seq",title){label(title,12,true,sub).apply{
+                    background=shape(surface,16);pad(13,6)
+                    layoutParams=LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.CENTER_HORIZONTAL;setMargins(0,dp(9),0,dp(12))}
+                }}
             }
-            val wrap=row().apply{gravity=if(mine)Gravity.END else Gravity.START}
+            val read=seq>0&&oldestSeen>=seq
+            val cached=m.str("file") in available
+            val rowId=if(seq>0)"m:$seq" else "job:"+m.str("mid")
+            val signature=listOf(signatures[position],read,room.nameOf(m.str("sender")),room.has("group"),room.ready(),cached,room.optBoolean("offline")&&seq==0L,bySeq[m.sub("reply").optLong("seq")]?.preview())
+            val rendered=rows.put(rowId,signature){
+            val wrap=row().apply{
+                gravity=if(mine)Gravity.END else Gravity.START
+                layoutParams=LinearLayout.LayoutParams(MATCH,WRAP)
+            }
             val fg=if(mine)Color.WHITE else ink
             val muted=if(mine)0xE6FFFFFF.toInt() else sub
             val card=col().pad(if(m.has("file"))6 else 12,if(m.has("file"))6 else 8).apply{
-                background=glass(if(mine)accent else surface).apply{
+                background=glass(if(mine)blend(accent,0xff101634.toInt(),if(light).12f else .38f) else surface).apply{
                     val r=dp(19).toFloat();val t=dp(4).toFloat()
-                    cornerRadii=if(mine)floatArrayOf(r,r,r,r,t,t,r,r) else floatArrayOf(r,r,r,r,r,r,t,t)
+                    cornerRadii=if(mine)floatArrayOf(r,r,t,t,r,r,r,r) else floatArrayOf(t,t,r,r,r,r,r,r)
                 }
             }
-            val max=(dm.widthPixels*0.71).toInt()
+            val max=minOf(dp(410),(dm.widthPixels*(if(m.has("file")||m.has("poll"))0.835 else 0.74)).toInt())
+            val wide=if(m.has("file")||m.has("poll"))minOf(max,dp(323)) else 0
             fun add(t:String,size:Int=15,color:Int=fg,bold:Boolean=false){
                 card.addView(label(t,size,bold,color).apply{maxWidth=max;pad(2,2)},WRAP,WRAP)
             }
@@ -181,81 +254,69 @@ fun MainActivity.refreshChat(){
                     setOnClickListener{jump=ref;refreshChat()}
                 },WRAP,WRAP)
             }
-            if(m.has("file")){
-                if(m.str("thumb").isNotBlank())card.addView(avatar(m.str("name"),m.str("thumb"),192).apply{
-                    background=shape(0,12);clipToOutline=true
-                    layoutParams=LinearLayout.LayoutParams(minOf(max,dp(256)),dp(178))
-                    if(this is ImageView)scaleType=ImageView.ScaleType.CENTER_CROP
-                    contentDescription="Preview "+m.str("name")
-                }) else card.addView(row().apply{
-                    layoutParams=LinearLayout.LayoutParams(minOf(max,dp(248)),WRAP)
-                    background=shape(0x20000000,13);pad(10,10)
-                    addView(artIcon("FileText",40,fg).apply{background=shape(0x26ffffff,12);pad(8)})
-                    addView(label(m.str("name").substringAfterLast('.', "File").uppercase().take(8),13,true,fg).pad(10,2).flex())
-                    addView(artIcon(if(media.full(m))"FileCheck2" else "FileDown",26,fg))
-                })
-                card.addView(label(safe(m.str("name")),14,true,fg).apply{
-                    maxWidth=max;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;pad(5,7)
-                })
-                if(!m.has("seq")){
-                    val mid=m.str("mid")
-                    card.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
-                        tag="bar:$mid"
-                        progressTintList=android.content.res.ColorStateList.valueOf("#73E5FF".color())
-                        progress=engine.progress[mid]?.substringAfterLast(' ')?.removeSuffix("%")?.toIntOrNull()?:0
-                    },minOf(max,dp(218)),dp(10))
-                }
-                val state=if(media.full(m))"Open or save" else "Download"
-                card.addView(label(android.text.format.Formatter.formatFileSize(this,m.optLong("size"))+if(m.has("seq"))"  ·  $state" else "",12,false,muted).pad(6,1))
-            }else add(safe(m.str("text")),prefs.optInt("size",16),if(safe(m.str("text"))!=m.str("text"))rose else fg)
-            val seq=m.optLong("seq")
             val poll=m.arr("poll")
-            if(wanted>0&&seq==wanted)selected=wrap
+            if(m.has("file"))fileCard(card,room,m,max,fg,muted,cached)
+            else{
+                if(poll.length()>0)card.addView(label("Poll",13,true,muted).apply{
+                    setCompoundDrawables(symbol("ChartNoAxesColumn",17,muted),null,null,null);compoundDrawablePadding=dp(7)
+                })
+                val msg=safe(m.str("text"))
+                add(msg,prefs.optInt("size",16),if(msg!=m.str("text"))rose else fg,poll.length()>0)
+            }
             if(seq>0&&poll.length() in 2..8)for(i in 0 until poll.length()){
                 val votes=m.sub("votes")
                 val total=votes.keys().asSequence().count{votes.optInt(it,-1)==i}
-                card.addView(button(safe(poll.optString(i))+" · $total"){
+                val chosen=votes.optInt(room.str("id"),-1)==i
+                card.gap(5)
+                card.addView(button(safe(poll.optString(i))+"   ·   $total"){
                     engine.task({api.react(room,seq,"vote",i);db.get("rooms",key)?.let{engine.sync(it)}})
-                }.apply{maxWidth=max;minWidth=minOf(max,dp(184))},WRAP,WRAP)
+                }.apply{
+                    gravity=Gravity.CENTER_VERTICAL;setTextColor(fg)
+                    background=shape(if(chosen)0x49a0ceff else if(mine)0x1fffffff else 0x186e78cb,14)
+                    setCompoundDrawables(symbol(if(chosen)"CircleCheck" else "Plus",18,fg),null,null,null)
+                    compoundDrawablePadding=dp(9);minHeight=dp(44)
+                },wide,WRAP)
             }
             val acts=m.sub("reactions")
-            if(acts.length()>0)add(acts.keys().asSequence().map{acts.str(it).take(6)}.joinToString(" "),14)
-            val time=runCatching{Instant.parse(m.str("sent")).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))}.getOrDefault("")
-            val read=others.isNotEmpty()&&others.all{it.optLong("seen")>=seq}
+            if(acts.length()>0){
+                val counts=acts.keys().asSequence().map{acts.str(it).take(6)}.groupingBy{it}.eachCount()
+                card.gap(6)
+                card.addView(label(counts.entries.joinToString("   "){it.key+" "+it.value},13,true,fg).apply{
+                    pad(9,5);background=shape(0x207c91ed,16);maxWidth=max
+                },WRAP,WRAP)
+            }
+            val time=whenSent?.format(fmt).orEmpty()
             val stamp=when{
                 m.has("failed")->"Failed · tap to retry"
                 seq==0L->engine.progress[m.str("mid")]?:if(room.optBoolean("offline"))"Offline · retrying" else "Sending…"
-                else->(if(m.optBoolean("star"))"★  " else "")+(if(m.optLong("version")>0)"edited · " else "")+time
+                else->(if(m.optLong("version")>0)"edited · " else "")+time
             }
-            card.addView(label(stamp,11,false,if(m.has("failed"))rose else muted).apply{
-                pad(2,1)
-                if(seq>0&&mine){
-                    val icon=symbol(if(read)"CheckCheck" else "Check",18,if(read)"#60E0FF".color() else muted)
-                    setCompoundDrawables(null,null,icon,null);compoundDrawablePadding=dp(4)
-                    contentDescription=stamp+if(read)" · Read" else " · Sent"
-                }
-            },LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.END})
-            if(seq==0L)card.getChildAt(card.childCount-1).tag=m.str("mid")
+            footer(card,m,mine,read,stamp,muted,wide)
             card.setOnClickListener{
                 if(seq==0L)queueOptions(m)
-                else if(m.has("file"))viewAttachment(room,m)
-                else if(!links(m.str("text")))messageMenu(room,m)
+                else if(m.has("file"))viewAttachment(session,m)
+                else if(!links(m.str("text")))messageMenu(session,m)
             }
-            card.setOnLongClickListener{if(seq==0L)queueOptions(m) else messageMenu(room,m);true}
-            wrap.addView(card,WRAP,WRAP);target.addView(wrap,MATCH,WRAP);target.gap(6)
+            card.setOnLongClickListener{if(seq==0L)queueOptions(m) else messageMenu(session,m);true}
+            wrap.addView(card,WRAP,WRAP)
+            wrap
+            }
+            if(wanted>0&&seq==wanted)selected=rendered
+            rows.put("space:$rowId"){Space(this).apply{layoutParams=LinearLayout.LayoutParams(1,dp(6))}}
         }
-        if(fresh&&bottom&&wanted==0L)target.addOnLayoutChangeListener(object:View.OnLayoutChangeListener{
-            override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,oright:Int,ob:Int){
-                v.removeOnLayoutChangeListener(this)
-                if(timeline===v)log?.scrollTo(0,v.height)
-            }
-        })
+        rows.finish()
+        if(target.isLayoutRequested){
+            if(bottom&&wanted==0L)view.stick=true
+            view.anchor=anchor;view.offset=offset;view.anchorY=oldY
+        }
         log?.post{
-            if(target===timeline){
+            if(target===timeline&&chatRead==ticket){
                 val v=selected
                 if(v!=null&&jump==wanted){
-                    jump=0;log?.scrollTo(0,maxOf(0,v.top-dp(56)));v.alpha=.45f;v.animate().alpha(1f).setDuration(750).start()
-                }else log?.scrollTo(0,if(fresh&&bottom)target.height else oldY)
+                    jump=0;view.stick=false;view.scrollTo(0,maxOf(0,v.top-dp(56)))
+                    if(prefs.optBoolean("motion",true)){v.alpha=.6f;v.animate().alpha(1f).setDuration(260).start()}
+                }else if(fresh&&bottom)log?.scrollTo(0,target.height)
+                unreadJump?.visibility=if((log?.scrollY?:0)+(log?.height?:0)<target.height-dp(96))View.VISIBLE else View.GONE
             }
         }
     }
@@ -272,8 +333,7 @@ fun MainActivity.messageMenu(s:J,m:J){
     val actions=mutableListOf<Pair<String,()->Unit>>()
     fun add(title:String,fn:()->Unit){actions.add(title to fn)}
     if(s.ready()){
-        add("Reply"){reply=obj("seq" to seq,"sender" to m.str("sender"));quoted?.text="↪ "+safe(m.preview())+"    ×";quoted?.visibility=View.VISIBLE;editor?.requestFocus()}
-        add("React"){options("Reaction",listOf("👍","❤️","😂","👏","😮","😢","Remove").map{v->v to {engine.task({api.react(s,seq,"react",if(v=="Remove")J.NULL else v)})}})}
+        add("Reply"){replyTo(m)}
         if(own&&!m.has("file")&&!m.has("poll"))add("Edit"){prompt("Edit message",m.str("text"),max=6500){t->
             if(t.isNotEmpty())engine.change(key,"edit",obj("seq" to seq,"version" to m.optLong("version"),"flags" to api.flags(t),"payload" to api.encode(s,obj("mid" to m.str("mid"),"text" to t).apply{if(m.has("reply"))put("reply",m.sub("reply"))})))
         }}
@@ -284,7 +344,27 @@ fun MainActivity.messageMenu(s:J,m:J){
         }
     }
     val marked=engine.saved.contains(m)
-    add(if(marked)"Remove from Saved" else "Save message"){
+    add(if(marked)"Remove from Saved" else "Save message"){bookmark(s,m)}
+    if(!m.has("file")&&m.str("text").isNotBlank())add("Forward"){
+        val chats=db.list("rooms").filter{it.ready()&&it.str("rid")!=key}
+        if(chats.isEmpty())toast("Create or join another chat first")
+        else options("Forward to",chats.map{other->other.title() to {
+            engine.queue(other,obj("text" to safe(m.str("text"))));toast("Forwarding…")
+        }})
+    }
+    add("Copy"){copy(safe(m.str("text",m.str("name"))))}
+    if(m.has("file"))add("Save attachment"){saveAttachment(s,m)}
+    add("Delete for me"){
+        confirm("Delete local copy?","Saved messages will stay on this device.","Delete"){
+            engine.task({engine.hideMessage(key,seq)}){refreshChat()}
+        }
+    }
+    messageSheet(s,m,actions)
+}
+fun MainActivity.bookmark(s:J,m:J){
+    val marked=engine.saved.contains(m)
+    val key=s.str("rid")
+    val seq=m.getLong("seq")
         fun keep(){
             withSaved{
                 if(m.has("file")&&!marked)toast("Saving a private copy…")
@@ -302,26 +382,6 @@ fun MainActivity.messageMenu(s:J,m:J){
             }
         }
         if(m.has("file")&&!marked&&!media.full(m))confirm("Download to Saved?","Keep an independent copy on this device.","Download"){keep()} else keep()
-    }
-    if(!m.has("file")&&m.str("text").isNotBlank())add("Forward"){
-        val chats=db.list("rooms").filter{it.ready()&&it.str("rid")!=key}
-        if(chats.isEmpty())toast("Create or join another chat first")
-        else options("Forward to",chats.map{other->other.title() to {
-            engine.queue(other,obj("text" to safe(m.str("text"))));toast("Forwarding…")
-        }})
-    }
-    add("Copy"){copy(safe(m.str("text",m.str("name"))))}
-    if(m.has("file"))add("Save attachment"){saveAttachment(s,m)}
-    add("Delete for me"){
-        confirm("Delete local copy?","Saved messages will stay on this device.","Delete"){
-            engine.task({engine.hideMessage(key,seq)}){refreshChat()}
-        }
-    }
-    if(own)add("Message info"){engine.task({api.call("info",obj("seq" to seq),s)}){v->
-        val readers=v.arr("readers").rows().joinToString("\n"){s.nameOf(it.str("id"))+" · "+it.str("read_at",if(it.optBoolean("seen"))"Read" else "No read time")}
-        confirm("Message info","Sent "+m.str("sent")+"\n"+readers,"OK"){}
-    }}
-    options(safe(m.preview()),actions)
 }
 fun MainActivity.review(p:J){
     val s=session
@@ -352,7 +412,7 @@ fun MainActivity.pickFiles(photos:Boolean){
 }
 fun MainActivity.saveAttachment(s:J,m:J){
     val n=runCatching{fileName(m.str("name"))}.getOrElse{return toast("This file type is blocked")}
-    val mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(n.substringAfterLast('.').lowercase())?:"application/octet-stream"
+    val mime=attachmentMime(n)
     if(!media.full(m)){engine.download(s,m,save=true);return}
     pendingFile=m;fileRoom=s
     db.put("local","export",obj("rid" to s.str("rid"),"seq" to m.optLong("seq")))
@@ -410,8 +470,7 @@ fun MainActivity.searchMessages(s:J,filesOnly:Boolean=false){
 }
 
 fun MainActivity.viewAttachment(s:J,m:J){
-    val ext=m.str("name").substringAfterLast('.').lowercase()
-    val canView=ext in listOf("pdf","jpg","jpeg","png","webp","gif","bmp","txt","csv","log","md","json")&&m.optLong("size") in 1..12_582_912
+    val canView=previewable(m)
     val actions=mutableListOf<Pair<String,()->Unit>>()
     val cached=media.full(m)
     if(canView)actions.add((if(cached)"Preview in KOX" else "Download and preview") to {
@@ -419,6 +478,7 @@ fun MainActivity.viewAttachment(s:J,m:J){
     })
     if(!cached)actions.add("Download to encrypted storage" to {engine.download(s,m)})
     actions.add("Save to device" to {saveAttachment(s,m)})
+    actions.add("Open with" to {openWith(s,m)})
     options(m.str("name"),actions)
 }
 fun MainActivity.pdfPage(s:J,m:J,index:Int){

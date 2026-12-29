@@ -20,15 +20,14 @@ class ScreensTest {
     @Test fun renderNativeScreens(){
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         val a=controller.get()
-        fun render(tag:String){
-            val v=a.root
+        fun render(tag:String,v:View=a.root){
             val width=a.dp(390)
             val height=a.dp(795)
             fun exact(n:Int)=View.MeasureSpec.makeMeasureSpec(n,View.MeasureSpec.EXACTLY)
             v.alpha=1f;v.measure(exact(width),exact(height));v.layout(0,0,width,height)
             val image=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
             v.draw(Canvas(image))
-            assertTrue(v.childCount>=2)
+            if(v===a.root)assertTrue(a.root.childCount>=2)
             val output=File("build/screens/$tag.png")
             output.parentFile!!.mkdirs()
             output.outputStream().use{image.compress(Bitmap.CompressFormat.PNG,100,it)}
@@ -83,10 +82,44 @@ class ScreensTest {
             assertEquals(own.width,own.getChildAt(0).right)
             val card=own.getChildAt(0) as android.view.ViewGroup
             assertTrue(card.getChildAt(card.childCount-1).contentDescription.endsWith("Read"))
+            a.editor!!.setText("An unsent draft")
+            val composer=a.editor
+            val keep=local.get("rooms",key)!!
+            keep.arr("people").getJSONObject(0).put("typing",true)
+            local.save(keep)
+            a.refreshChat();finishRead()
+            assertSame("typing should not recreate a row",row,a.timeline!!.getChildAt(2))
+            assertSame(composer,a.editor)
+            assertEquals("An unsent draft",a.editor!!.text.toString())
+            assertTrue(a.caption!!.text.contains("typing"))
+            a.editor!!.setText("")
+            keep.arr("people").getJSONObject(0).put("typing",false)
+            local.save(keep)
             val sample=obj("rid" to key,"sender" to me,"seq" to 7,"name" to "Lecture notes.pdf","file" to uuid(),"size" to 400000,"sent" to "2026-12-29T10:17:00Z")
             local.message(key,sample)
             a.refreshChat();finishRead()
-            render("file");a.log!!.fullScroll(View.FOCUS_DOWN);render("file")
+            render("file");a.log!!.scrollTo(0,a.timeline!!.height);render("file")
+            assertSame(row,a.timeline!!.getChildAt(2))
+            val thumb=android.graphics.BitmapFactory.decodeResource(a.resources,R.drawable.welcome)
+            val scaled=Bitmap.createScaledBitmap(thumb,168,118,true)
+            val jpg=java.io.ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.PNG,95,jpg)
+            sample.put("thumb","data:image/png;base64,"+jpg.toByteArray().b64())
+                .put("name","Weekend plans.png").put("reactions",obj(peer to "❤️"))
+            local.message(key,sample)
+            a.refreshChat();finishRead()
+            render("photo")
+            val scroller=a.log!!
+            scroller.scrollTo(0,0)
+            assertEquals(View.VISIBLE,a.unreadJump!!.visibility)
+            a.unreadJump!!.performClick()
+            render("photo")
+            assertEquals(a.timeline!!.height-scroller.height,scroller.scrollY)
+            assertEquals(View.GONE,a.unreadJump!!.visibility)
+            a.messageMenu(room,local.get(key,"2")!!)
+            val content=a.activeSheet!!.window!!.decorView.findViewById<android.view.ViewGroup>(android.R.id.content)
+            render("actions",content.getChildAt(0))
+            a.activeSheet!!.dismiss()
             testEngine.saved.save(room,local.get(key,"2")!!)
             a.home("Saved");finishRead();render("saved")
             a.room(room);finishRead()
@@ -121,6 +154,55 @@ class ScreensTest {
         assertTrue(app.getSystemService(NotificationManager::class.java).activeNotifications.any{it.tag==a})
         app.setupAlerts(false)
         assertNull(app.getSystemService(JobScheduler::class.java).getPendingJob(260))
+    }
+    @Test fun stableRowsAndGrantLifecycle(){
+        val context=RuntimeEnvironment.getApplication()
+        val host=android.widget.LinearLayout(context)
+        var builds=0
+        fun draw(revision:Int){
+            val rows=Rows(host)
+            for(i in 1..100)rows.put("line-$i",if(i==57)revision else 0){
+                builds++
+                View(context)
+            }
+            rows.finish()
+        }
+        draw(0);val original=host.getChildAt(34)
+        repeat(15){draw(0)}
+        assertEquals(100,builds)
+        draw(1);assertEquals(101,builds)
+        assertSame(original,host.getChildAt(34))
+        val s=obj("rid" to uuid())
+        val m=obj("seq" to 7,"file" to uuid(),"name" to "report.pdf","size" to 80)
+        val grant=AttachmentProvider.grant(s,m)
+        val uri=grant.data!!
+        assertTrue(uri.scheme=="content"&&!uri.toString().contains(s.str("rid")))
+        assertEquals(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,grant.flags)
+        val provider=AttachmentProvider()
+        assertEquals("application/pdf",provider.getType(uri))
+        assertTrue(runCatching{provider.openFile(uri,"w")}.isFailure)
+        AttachmentProvider.clear(s.str("rid"))
+        assertNull(provider.getType(uri))
+        m.put("name","app.apk")
+        assertTrue(runCatching{AttachmentProvider.grant(s,m)}.isFailure)
+    }
+    @Test fun motionDoesNotMoveNavigation(){
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val a=controller.get()
+        try{
+            a.prefs.put("motion",true)
+            for(dest in listOf("Chats","Settings","History","Saved","Chats")){
+                if(dest=="Settings")a.settingsPage() else a.home(dest)
+                assertEquals(0f,a.root.translationY,0f)
+                assertEquals(1f,a.root.alpha,0f)
+                val nav=a.root.getChildAt(a.root.childCount-1) as android.view.ViewGroup
+                for(i in 0 until nav.childCount){
+                    val tab=nav.getChildAt(i) as android.view.ViewGroup
+                    assertEquals(1f,tab.getChildAt(0).scaleX,0f)
+                    assertEquals(1f,tab.getChildAt(0).scaleY,0f)
+                }
+            }
+        }finally{controller.pause().stop().destroy()}
     }
     @Test fun appLock(){
         val salt=Keys.bytes(16).b64()

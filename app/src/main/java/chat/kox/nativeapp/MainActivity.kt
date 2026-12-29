@@ -56,6 +56,13 @@ class MainActivity:Activity(){
     var listBox:LinearLayout?=null
     var editor:EditText?=null
     var timeline:LinearLayout?=null
+    @Volatile var chatRead=0
+    var chatIdentity:LinearLayout?=null
+    var chatTitle:TextView?=null
+    var unreadJump:View?=null
+    private val imagePool=object:android.util.LruCache<String,Bitmap>(3*1024*1024){
+        override fun sizeOf(key:String,value:Bitmap)=value.byteCount+key.length*2
+    }
     var log:ScrollView?=null
     var caption:TextView?=null
     var notice:TextView?=null
@@ -131,6 +138,7 @@ class MainActivity:Activity(){
     }
     override fun onPause(){rememberDraft();engine.enabled=false;engine.visible=false;engine.typing=0;super.onPause()}
     override fun onStop(){
+        imagePool.evictAll()
         promptSignal?.cancel();promptSignal=null
         if(engine.saved.protected()){
             engine.saved.lock()
@@ -164,7 +172,7 @@ class MainActivity:Activity(){
         }
     }
     fun lock(){
-        engine.saved.lock();locked=true;screenProtection();busy=false;engine.enabled=false;clear("Locked")
+        imagePool.evictAll();engine.saved.lock();locked=true;screenProtection();busy=false;engine.enabled=false;clear("Locked")
         root.gravity=Gravity.CENTER
         root.addView(logo(78));root.addView(label("KOX Chat is locked",23,true).apply{gravity=Gravity.CENTER});root.gap(15)
         unlockControls()
@@ -177,6 +185,7 @@ class MainActivity:Activity(){
             "bindings"->if(screen=="Power mode"||screen=="Notifications")toast(data)
             "saveReady"->if(engine.visible){val m=J(data);db.get("rooms",m.str("rid"))?.let{saveAttachment(it,m)}}
             "error"->{busy=false;toast(data)}
+            "external"->if(screen=="Chat"&&engine.visible)J(data).takeIf{it.str("rid")==rid}?.let{openWith(session,it)}
             "preview"->if(screen=="Chat")J(data).takeIf{it.str("rid")==rid}?.let{openPreview(session,it)}
             "file"->{
                 val uri=Uri.parse(data)
@@ -184,7 +193,10 @@ class MainActivity:Activity(){
             }
             "approved"->if(screen=="Chats"||screen=="History"||(screen=="Chat"&&rid==data))db.get("rooms",data)?.let{room(it)}
             "transfer"->if(rid==data){
-                notice?.text=engine.progress.values.firstOrNull{!it.startsWith("Sending")}.orEmpty()
+                notice?.apply{
+                    text=engine.progress.values.firstOrNull{!it.startsWith("Sending")}.orEmpty()
+                    visibility=if(text.isEmpty())View.GONE else View.VISIBLE
+                }
                 for((id,status) in engine.progress){
                     timeline?.findViewWithTag<TextView>(id)?.text=status
                     status.substringAfterLast(' ').removeSuffix("%").toIntOrNull()?.let{
@@ -231,12 +243,13 @@ class MainActivity:Activity(){
     }
     fun logo(n:Int)=ImageView(this).apply{setImageResource(R.drawable.brand);background=shape(surface,14);clipToOutline=true;scaleX=1.08f;scaleY=1.08f;layoutParams=LinearLayout.LayoutParams(dp(n),dp(n))}
     fun avatar(name:String,photo:String="",n:Int=48):View{
-        val image=photo.takeIf{it.startsWith("data:image/")&&it.length<150000}?.let{runCatching{
+        val image=imagePool.get(photo)?:photo.takeIf{it.startsWith("data:image/")&&it.length<150000}?.let{runCatching{
             val b=it.substringAfter(',').un64()
             val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true}
             BitmapFactory.decodeByteArray(b,0,b.size,opts)
             if(opts.outWidth in 1..900&&opts.outHeight in 1..900)BitmapFactory.decodeByteArray(b,0,b.size) else null
         }.getOrNull()}
+        if(image!=null&&imagePool.get(photo)==null)imagePool.put(photo,image)
         val view=if(image!=null) ImageView(this).apply{setImageBitmap(image);scaleType=ImageView.ScaleType.CENTER_CROP;background=shape(accent,60);clipToOutline=true}
         else label(name.firstOrNull()?.uppercase()?:"K",20,true,Color.WHITE).apply{
             gravity=Gravity.CENTER;background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(accent,"#BF5CA1".color())).apply{shape=GradientDrawable.OVAL}
@@ -251,16 +264,11 @@ class MainActivity:Activity(){
         promptSignal?.cancel();promptSignal=null
         if(screen=="Saved"&&dest!="Saved")engine.saved.lock()
         if(dest in listOf("Saved","History","Chats"))previousTab=dest
-        val animate=screen!=dest
+        chatRead++;chatIdentity=null;chatTitle=null;unreadJump=null
         screen=dest;changed++;engine.focus="";engine.typing=0L
         if(dest=="Saved")window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else screenProtection()
         root.removeAllViews();root.gravity=Gravity.TOP
-        root.animate().cancel();root.alpha=1f;root.translationY=0f
-        if(animate&&prefs.optBoolean("motion",true)&&android.animation.ValueAnimator.areAnimatorsEnabled()){
-            root.alpha=.92f;root.translationY=dp(5).toFloat()
-            root.animate().alpha(1f).translationY(0f).setDuration(130).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-        }
         listBox=null;editor=null;timeline=null;log=null;notice=null;caption=null;requests=null;quoted=null;reply=null
     }
     fun head(title:String,back:Boolean=true,extra:View?=null){
@@ -285,10 +293,6 @@ class MainActivity:Activity(){
                 addView(artIcon(listOf("MessagesSquare","Bookmark","History","Settings")[i],23,color))
                 addView(label(t,12,true,color).pad(0,3).apply{gravity=Gravity.CENTER})
                 isFocusable=true;isSelected=t==screen
-                if(isSelected&&prefs.optBoolean("motion",true)){
-                    val icon=getChildAt(0);icon.scaleX=.84f;icon.scaleY=.84f
-                    icon.animate().scaleX(1f).scaleY(1f).setDuration(165).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
-                }
                 setOnClickListener{if(t!=screen){if(t=="Settings")settingsPage() else home(t)}}
             }
             nav.addView(tab.flex())
@@ -326,7 +330,7 @@ class MainActivity:Activity(){
             fun paint(){
                 filters.removeAllViews()
                 for(t in if(tab=="History")listOf("Recent","Drafts","Hidden") else listOf("All","Unread","Direct","Groups")){
-                    filters.addView(button(t,t==filter){filter=t;paint();refreshList()}.apply{
+                    filters.addView(button(t,t==filter){if(t!=filter){filter=t;paint();refreshList()}}.apply{
                         textSize=13f;minHeight=dp(39);pad(4,8)
                         if(t!=filter){background=shape(0);setTextColor(sub)}
                     }.flex())
@@ -342,8 +346,8 @@ class MainActivity:Activity(){
                 setPadding(0,0,0,dp(86))
             },MATCH,MATCH)
             val plus=action("Plus","Start or join a chat",true){startMenu()}.apply{
-                pad(15);background=glass(accent,20);elevation=dp(8).toFloat()
-                if(prefs.optBoolean("motion",true)){scaleX=.86f;scaleY=.86f;animate().scaleX(1f).scaleY(1f).setDuration(180).start()}
+                pad(15);background=glass(accent,23);elevation=dp(8).toFloat()
+
             }
             host.addView(plus,FrameLayout.LayoutParams(dp(58),dp(58),Gravity.END or Gravity.BOTTOM).apply{
                 marginEnd=dp(20);bottomMargin=dp(16)
@@ -366,13 +370,14 @@ class MainActivity:Activity(){
             }
         }){items->
             if(box!==listBox||changed!=ticket)return@read
-            box.removeAllViews()
+            if(saved||items.isEmpty())box.removeAllViews()
             if(items.isEmpty()){
                 emptyInbox(box,saved,q,f)
                 return@read
             }
             box.gravity=Gravity.TOP
-            if(screen=="History")hint(box,"Hold a chat to hide it or restore it to your inbox.")
+            val rows=Rows(box)
+            if(screen=="History")rows.put("history"){label("Hold a chat to hide it or restore it to your inbox.",13,false,sub).pad(6,9)}
             if(saved){items.forEach{savedItem(box,it)};return@read}
             for(s in items){
                 val title=s.title()
@@ -388,9 +393,12 @@ class MainActivity:Activity(){
                     }
                 }
                 val peer=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")}?.str("id")?:""
-                box.addView(row().apply{
+                val photo=s.sub("group").str("photo",s.sub("photos").str(peer))
+                rows.put(s.str("rid"),listOf(title,second,unread,photo,s.optLong("updated"),s.optBoolean("muted"),f,s.str("state"),s.str("code"),s.optLong("activity"),s.optLong("after"),s.optInt("rights"))){
+                  row().apply{
+                    layoutParams=LinearLayout.LayoutParams(MATCH,WRAP)
                     pad(4,10);background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x22AAAAFF),shape(0,15),null)
-                    addView(avatar(title,s.sub("group").str("photo",s.sub("photos").str(peer))))
+                    addView(avatar(title,photo))
                     addView(col().pad(11,0).apply{
                         addView(label(title,17,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
                         addView(label(second,14,false,if(second=="Typing…")highlight else sub).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
@@ -404,7 +412,7 @@ class MainActivity:Activity(){
                         if(unread>0)addView(label("$unread",12,true,Color.WHITE).apply{background=shape(accent);pad(8,3)})
                         else if(s.optBoolean("muted"))addView(artIcon("BellOff",15,sub))
                     })
-                    setOnClickListener{db.get("rooms",s.str("rid"))?.let{if(saved)jump=s.optLong("seq");room(it)}}
+                    setOnClickListener{room(s)}
                     setOnLongClickListener{
                         if(!s.ready()&&s.str("state")!="pending")confirm("Remove local history?","This cannot be undone.","Remove"){engine.task({engine.forget(s.str("rid"))})}
                         else{
@@ -421,8 +429,10 @@ class MainActivity:Activity(){
                         }
                         true
                     }
-                });box.gap(6)
+                  }
+                }
             }
+            rows.finish()
         }
     }
     fun startRoom(join:Boolean){

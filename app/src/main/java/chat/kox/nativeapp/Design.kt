@@ -12,6 +12,7 @@ import android.text.TextUtils
 class Artwork(val ctx:Context){
     val regular=Typeface.createFromAsset(ctx.assets,"regular.ttf")
     val bold=Typeface.createFromAsset(ctx.assets,"bold.ttf")
+    val wallpaper by lazy{BitmapFactory.decodeResource(ctx.resources,R.drawable.paper)}
     private val sheet=ctx.assets.open("icons.png").use{BitmapFactory.decodeStream(it)!!}
     private val keys=ctx.assets.open("icons.txt").bufferedReader().use{it.readLines()}
     private val icons=mutableMapOf<String,Bitmap>()
@@ -116,7 +117,7 @@ fun MainActivity.sheet(title:String,items:List<Pair<String,()->Unit>>){
     dialog.window?.apply{
         addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        setGravity(Gravity.BOTTOM);setDimAmount(.54f)
+        setGravity(Gravity.BOTTOM);setDimAmount(.54f);setWindowAnimations(0)
         setLayout(minOf(dm.widthPixels-dp(16),dp(520)),WRAP)
         attributes=attributes.apply{y=dp(9)}
     }
@@ -205,14 +206,14 @@ class KoxForm(private val host:MainActivity){
         dialog.setContentView(container)
         dialog.window?.apply{
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));setGravity(Gravity.BOTTOM)
-            setDimAmount(.54f);setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            setDimAmount(.54f);setWindowAnimations(0);setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         dialog.show()
         dialog.window?.setLayout(minOf(dm.widthPixels-dp(16),dp(540)),WRAP)
         if(prefs.optBoolean("motion",true)){
-            container.translationY=dp(28).toFloat();container.alpha=.5f
-            container.animate().translationY(0f).alpha(1f).setDuration(165).start()
+            container.alpha=.9f
+            container.animate().alpha(1f).setDuration(95).start()
         }
         dialog
     }
