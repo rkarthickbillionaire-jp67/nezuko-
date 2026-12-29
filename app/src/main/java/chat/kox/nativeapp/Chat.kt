@@ -243,6 +243,12 @@ fun MainActivity.refreshChat(){
             card.setOnLongClickListener{if(seq==0L)queueOptions(m) else messageMenu(room,m);true}
             wrap.addView(card,WRAP,WRAP);target.addView(wrap,MATCH,WRAP);target.gap(6)
         }
+        if(fresh&&bottom&&wanted==0L)target.addOnLayoutChangeListener(object:View.OnLayoutChangeListener{
+            override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,oright:Int,ob:Int){
+                v.removeOnLayoutChangeListener(this)
+                if(timeline===v)log?.scrollTo(0,v.height)
+            }
+        })
         log?.post{
             if(target===timeline){
                 val v=selected

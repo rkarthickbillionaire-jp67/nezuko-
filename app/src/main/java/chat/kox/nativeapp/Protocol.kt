@@ -108,18 +108,17 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
         val s=Keys.identity()
         val raw=Keys.bytes(32)
         val q=obj("pub" to s.str("pub"),"token" to s.str("token"),"proof" to Keys.seal(raw,"proof",s.str("pub")),
-            "label" to Keys.seal(raw,"name",p.str("name")),"card" to card(p))
+            "label" to Keys.seal(raw,"name",p.str("name")))
         val r=call("create",q,device)
         return s.put("id",r.getString("id")).put("code",r.getString("code")).put("rid",r.getString("rid"))
             .put("raw",raw.b64()).put("host",true).put("hostPub",s.str("pub")).put("state","host").put("updated",now())
     }
-    fun card(p:J)=obj("name" to p.str("name"),"photo" to if(p.optBoolean("share"))p.str("photo") else "")
     fun join(p:J,room:J,device:J):J{
         val s=Keys.identity().put("rid",room.getString("rid")).put("hostPub",room.getString("pub")).put("code",room.getString("code"))
         val profile=Keys.seal(Keys.pair(s,s.str("hostPub")),"profile",obj("name" to p.str("name"),"dob" to p.str("dob")))
         val q=obj("pub" to s.str("pub"),"token" to s.str("token"),"code" to s.str("code"),"rid" to s.str("rid"),"profile" to profile)
         val r=call("join",q,device)
-        return s.put("id",r.getString("id")).put("state","pending").put("title",room.sub("owner").str("name")).put("updated",now())
+        return s.put("id",r.getString("id")).put("state","pending").put("title","Private room").put("updated",now())
     }
     fun applicant(s:J,p:J)=Keys.open(Keys.pair(s,p.getString("pub")),"profile",p.getString("profile")) as J
     fun decide(s:J,p:J,yes:Boolean){

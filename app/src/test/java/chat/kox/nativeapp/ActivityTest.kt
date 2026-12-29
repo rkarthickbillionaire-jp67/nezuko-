@@ -83,9 +83,9 @@ class ActivityTest {
         assertEquals(23,ageOf("2002-12-30",today))
         assertNull(ageOf("2001-02-29",today))
         assertNull(ageOf("2027-01-01",today))
-        val card=Api().card(obj("name" to "Test","dob" to "2000-01-01","photo" to "hidden"))
-        assertFalse(card.has("dob"))
-        assertEquals("",card.str("photo"))
+        val hidden=alertContent(obj("notify" to true,"lock" to true),"messages","Real name","Private text")!!
+        assertEquals("KOX Chat",hidden.first)
+        assertEquals("New encrypted message",hidden.second)
     }
     @Test fun saveEncryptedFileToProvider(){
         val context=RuntimeEnvironment.getApplication()

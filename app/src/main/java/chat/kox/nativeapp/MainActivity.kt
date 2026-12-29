@@ -423,7 +423,7 @@ class MainActivity:Activity(){
             addView(action("Pencil","Edit profile"){profilePage{startRoom(join)}})
         })
         box.gap(11)
-        box.addView(label(if(join)"The owner sees your name and birth date when you request access." else "Anyone with your room code can see your name and optional photo. You approve each member.",15,false,sub))
+        box.addView(label(if(join)"The owner sees your name and birth date when you request access." else "Only approved members see your name and shared photo. You decide who joins.",15,false,sub))
         box.gap(18)
         val p=profile.copyJson()
         fun finish(s:J){engine.rebind();if(screen=="Start"){session=s;room(s)}}
@@ -455,14 +455,13 @@ class MainActivity:Activity(){
                 engine.task({api.lookup(text)}){r->
                     busy=false
                     if(screen!="Start"||code.text.toString().uppercase().filter{it.isLetterOrDigit()}!=text)return@task
-                    val owner=r.sub("owner")
                     preview.removeAllViews();preview.gap(23)
                     preview.addView(row().apply{
                         background=glass(surface,20);pad(14)
-                        addView(avatar(owner.str("name"),owner.str("photo"),54))
+                        addView(artIcon("ShieldCheck",42,highlight))
                         addView(col().pad(10,0).apply{
-                            addView(label(owner.str("name","Owner profile unavailable"),18,true))
-                            addView(label("Room owner · $text",14,false,sub))
+                            addView(label("Private room · $text",18,true))
+                            addView(label("Approval required",14,false,sub))
                         }.flex())
                     });preview.gap()
                     preview.addView(button("Request to join",true){

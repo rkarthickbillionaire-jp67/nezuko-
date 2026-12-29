@@ -111,7 +111,7 @@ fun MainActivity.profilePage(done:()->Unit={settingsPage()}){
             }.apply{show();protectDialog()}
         });addView(dates);addView(age);gap();addView(bio);gap();addView(place);gap()
         addView(toggle("Share photo with rooms",publish){publish=it})
-        addView(label("KOX stores an encrypted profile. Only this installation holds its key. Your name and shared photo appear to people with your code. Existing members may keep previous details.",14,false,sub))
+        addView(label("KOX stores an encrypted profile. Only this installation holds its key. Only approved members see your name and shared photo. Existing members may keep previous details.",14,false,sub))
         gap()
         addView(button("Save profile",true){
             val p=obj("name" to name.text.toString().trim(),"dob" to dob.text.toString(),"photo" to pic,"bio" to bio.text.toString().trim(),"location" to place.text.toString().trim(),"share" to publish)
@@ -120,7 +120,7 @@ fun MainActivity.profilePage(done:()->Unit={settingsPage()}){
             engine.task({
                 val dev=db.device()
                 val body=Keys.seal(dev.str("key").un64(),"private-profile-v1",p)
-                api.call("saveProfile",obj("payload" to body,"sessions" to db.sessions(),"card" to api.card(p)),dev)
+                api.call("saveProfile",obj("payload" to body,"sessions" to db.sessions()),dev)
                 db.put("local","profile",p)
                 db.list("rooms").filter{it.ready()}.forEach{db.save(it.put("publish",true))}
             }){busy=false;profile=p;if(screen=="Profile")done()}

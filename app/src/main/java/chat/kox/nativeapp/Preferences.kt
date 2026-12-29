@@ -268,7 +268,7 @@ fun MainActivity.about(){
     box.addView(logo(70));box.addView(label("KOX Chat 2.8.0",22,true))
     hint(box,"Native Android edition. Share a code to start an approval-only private chat or a group of up to 200 people.")
     section(box,"Privacy policy")
-    hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. People with your room code can see your owner name and shared photo. Join requests share your name and birth date with the owner.")
+    hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. Room codes do not reveal your name or photo. Approved members can see your chat profile. Join requests share your name and birth date with the owner.")
     hint(box,"A device key protects the local database. Reset in Data controls before uninstalling to remove server data. Uninstalling alone loses your keys. Exported files and other members’ copies can remain.")
     section(box,"Terms & conditions")
     hint(box,"Use KOX lawfully. Only share material you have permission to share. Do not impersonate people, distribute malware or send abusive content. Keep backup copies of important files. Delivery and storage are not guaranteed.")

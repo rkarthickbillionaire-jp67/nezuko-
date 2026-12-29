@@ -19,14 +19,14 @@ GitHub Actions archives the unsigned release and checksum. Sign it privately wit
 ## First conversation
 
 1. Tap New chat and save your name and birth date. A photo, bio and location are optional. Only share a code with people you trust.
-2. Create a room and send its code to someone who uses KOX Chat on Android or the web. The owner name and optional shared photo appear when they check the code. The owner receives their name and birth date for approval.
+2. Create a room and send its code to someone who uses KOX Chat on Android or the web. Code lookup hides owner details. The owner receives their name and birth date for approval.
 3. Review the request in the conversation. Compare the security code in chat settings over a trusted channel.
 4. Tap + for photos, files or a poll. Hold a message for actions such as reply, save and react. Chat settings include read receipts, conversion to a group, member roles and permissions.
 5. Settings controls profile, accent, device authentication, notifications and media download. Local copies outlive the server delivery window. Use Reset before uninstalling to request removal of the associated server data.
 
 ## Scope and verification
 
-The app uses P-256 key agreement and AES-GCM compatible with KOX web. The Android Keystore protects the local database key. Room membership, routing metadata, timestamps and owner cards are handled by the server. This client does not rotate existing group keys after a member leaves. Opening a new room creates a fresh key. Exported files are outside the app's control.
+The app uses P-256 key agreement and AES-GCM compatible with KOX web. The Android Keystore protects the local database key. Room membership, routing metadata, timestamps and membership approvals are handled by the server. This client does not rotate existing group keys after a member leaves. Opening a new room creates a fresh key. Exported files are outside the app's control.
 
 ## Notifications
 
