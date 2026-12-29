@@ -31,13 +31,20 @@ fun MainActivity.infoPage(){
         entry(box,k,t,tint=if(k=="Trash2")rose else highlight,fn=f)
     }
     fun prefsRow(t:String,k:String,name:String){
-        box.addView(toggle(t,s.optBoolean(k)){act("preferences",obj("name" to name,"enabled" to it))});box.gap(5)
+        box.addView(toggle(t,s.optBoolean(k,k=="reads")){engine.change(key,"preferences",obj("name" to name,"enabled" to it))});box.gap(5)
     }
     val otherId=others.firstOrNull{it.str("id")!=s.str("id")}?.str("id")?:""
     val img=if(grouped)group.str("photo") else s.sub("photos").str(otherId)
-    box.addView(avatar(s.title(),img,68))
-    box.addView(label(s.title(),22,true))
-    if(group.str("bio").isNotBlank())box.addView(label(group.str("bio"),15,false,sub))
+    box.addView(row().pad(15,15).apply{
+        background=glass(blend(surface,accent,.14f),24)
+        addView(avatar(s.title(),img,56))
+        addView(col().pad(12,0).apply{
+            addView(label(s.title(),20,true))
+            val desc=if(grouped)"Group · ${others.size} members" else "Private conversation"
+            addView(label(group.str("bio").ifBlank{desc},13,false,sub).pad(0,3))
+        }.flex())
+    })
+    box.gap(8)
     entry(box,"Files","Shared files","Find media and documents"){searchMessages(s,true)}
     if(!s.ready()){
         box.addView(label("Room status · "+s.str("state")))

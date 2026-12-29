@@ -9,6 +9,22 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** The OS keeps the master key. No user data or bearer tokens in plaintext preferences. */
 class Store(context:Context, private val testKey:SecretKey?=null):SQLiteOpenHelper(context,"kox.db",null,1){
+    init { setWriteAheadLoggingEnabled(true) }
+    private val recent=object:android.util.LruCache<String,Pair<ByteArray,String>>(2048*1024){
+        override fun sizeOf(key:String,value:Pair<ByteArray,String>)=value.first.size+value.second.length*2
+    }
+    fun dropCache(){recent.evictAll()}
+    fun commitSent(rid:String,mid:String,d:J){
+        val sql=writableDatabase
+        sql.beginTransactionNonExclusive()
+        try{
+            if(get("out",mid)?.str("rid")==rid){
+                if(get(rid,d.getLong("seq").toString())==null)message(rid,d)
+                remove("out",mid)
+            }
+            sql.setTransactionSuccessful()
+        }finally{sql.endTransaction()}
+    }
     private val master by lazy {
         testKey ?: run {
             val alias="kox.device.v1"
@@ -32,22 +48,26 @@ class Store(context:Context, private val testKey:SecretKey?=null):SQLiteOpenHelp
         writableDatabase.execSQL("INSERT OR REPLACE INTO records VALUES (?,?,?,?)",arrayOf(bucket,k,stamp,payload))
     }
     private fun read(bucket:String,k:String,b:ByteArray):J{
+        val key="$bucket/$k"
+        recent.get(key)?.let{if(it.first.contentEquals(b))return J(it.second)}
         val c=cipher()
         c.init(Cipher.DECRYPT_MODE,master,GCMParameterSpec(128,b.copyOfRange(0,12)))
         c.updateAAD("$bucket/$k".bytes())
-        return J(String(c.doFinal(b,12,b.size-12),Charsets.UTF_8))
+        val plain=String(c.doFinal(b,12,b.size-12),Charsets.UTF_8)
+        if(bucket!="local"&&b.size<260000)recent.put(key,b to plain)
+        return J(plain)
     }
     fun get(bucket:String,k:String):J?=readableDatabase.rawQuery("SELECT body FROM records WHERE bucket=? AND k=?",arrayOf(bucket,k)).use{
         if(it.moveToFirst())read(bucket,k,it.getBlob(0)) else null
     }
-    fun list(bucket:String,n:Int=2000):List<J> = readableDatabase.rawQuery("SELECT k,body FROM records WHERE bucket=? ORDER BY stamp DESC LIMIT ?",arrayOf(bucket,n.toString())).use{
+    fun list(bucket:String,n:Int=2000):List<J> = readableDatabase.rawQuery("SELECT k,body FROM records WHERE bucket=? ORDER BY stamp DESC,rowid DESC LIMIT ?",arrayOf(bucket,n.toString())).use{
         val out=mutableListOf<J>()
         while(it.moveToNext())out.add(read(bucket,it.getString(0),it.getBlob(1)))
         out
     }
     fun remove(bucket:String,k:String){writableDatabase.delete("records","bucket=? AND k=?",arrayOf(bucket,k))}
     fun clear(bucket:String){writableDatabase.delete("records","bucket=?",arrayOf(bucket))}
-    fun reset(){writableDatabase.delete("records",null,null)}
+    fun reset(){dropCache();writableDatabase.delete("records",null,null)}
     fun device()=get("local","device")?:obj("token" to Keys.bytes(32).hex(),"key" to Keys.bytes(32).b64()).also{put("local","device",it)}
     fun sessions()=A(list("rooms").map{it.str("token")})
     fun save(s:J){put("rooms",s.getString("rid"),s,s.optLong("updated"))}

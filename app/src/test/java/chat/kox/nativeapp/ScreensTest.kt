@@ -39,6 +39,7 @@ class ScreensTest {
             render("chats")
             a.settingsPage();render("settings")
             a.alertsPage();render("alerts")
+            a.powerPage();render("power")
             a.security();render("security")
             a.appearance();render("appearance")
             a.startRoom(false);render("profile")
@@ -79,6 +80,8 @@ class ScreensTest {
             assertEquals(0,bubble.left)
             val own=a.timeline!!.getChildAt(4) as android.view.ViewGroup
             assertEquals(own.width,own.getChildAt(0).right)
+            val card=own.getChildAt(0) as android.view.ViewGroup
+            assertTrue(card.getChildAt(card.childCount-1).contentDescription.endsWith("Read"))
             a.infoPage();render("room")
             a.home();finishRead();render("list")
             testEngine.close();local.reset();local.close()
@@ -105,7 +108,7 @@ class ScreensTest {
         assertEquals(a,Shadows.shadowOf(app.openRoom(a)).savedIntent.data!!.lastPathSegment)
         Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         app.setupAlerts(true)
-        assertNotNull(app.getSystemService(JobScheduler::class.java).getPendingJob(260))
+        assertNull(app.getSystemService(JobScheduler::class.java).getPendingJob(260))
         app.alert(p,"messages",a,"Name","secret")
         assertTrue(app.getSystemService(NotificationManager::class.java).activeNotifications.any{it.tag==a})
         app.setupAlerts(false)

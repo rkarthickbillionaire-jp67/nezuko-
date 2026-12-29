@@ -43,10 +43,10 @@ fun MainActivity.applyLook(){
     accent=prefs.optInt("accent","#6756DC".color())
     ink=if(light)"#18213B".color() else "#F6F6FF".color()
     sub=if(light)"#55607C".color() else "#AAB0CC".color()
-    surface=if(light)Color.WHITE else "#1C203B".color()
+    surface=if(light)Color.WHITE else "#1B2140".color()
     rose=if(light)"#AA214A".color() else "#FF96AD".color()
     highlight=if(light)accent else blend(accent,Color.WHITE,.56f)
-    val a=if(light)"#F5F6FE".color() else "#0D1021".color()
+    val a=if(light)"#F5F6FE".color() else "#0C1025".color()
     root.background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(
         blend(a,accent,if(light).095f else .21f),a,blend(a,accent,.086f)))
     window.statusBarColor=Color.TRANSPARENT
@@ -90,6 +90,9 @@ fun MainActivity.sheet(title:String,items:List<Pair<String,()->Unit>>){
         val k=when{
             name.startsWith("New chat")->"MessageCirclePlus"
             name.startsWith("Join")->"LogIn"
+            name.startsWith("Download")->"Download"
+            name.startsWith("Save to")->"FileDown"
+            name.startsWith("Preview")->"Eye"
             name.startsWith("Photo")->"Images"
             name.startsWith("Files")->"File"
             name.startsWith("Poll")->"ChartNoAxesColumn"

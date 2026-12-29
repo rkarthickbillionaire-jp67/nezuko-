@@ -16,8 +16,9 @@ import java.io.File
 
 const val SITE="https://kox-chat.vercel.app/"
 fun MainActivity.page(name:String,back:()->Unit={settingsPage()}):LinearLayout{
+    val offset=if(screen==name)(root.getChildAt(1) as? ScrollView)?.scrollY?:0 else 0
     clear(name);backAction=back;head(name)
-    return content()
+    return content().also{box->if(offset>0)box.post{(box.parent as? ScrollView)?.scrollTo(0,offset)}}
 }
 fun MainActivity.hint(box:LinearLayout,t:String){box.addView(label(t,13,false,sub).pad(6,9))}
 fun MainActivity.option(box:LinearLayout,t:String,k:String,default:Boolean=false,extra:(Boolean)->Unit={}){
@@ -29,7 +30,7 @@ fun MainActivity.settingsPage(){
     clear("Settings")
     head("Settings",false,row().apply{
         addView(action("Heart","Support KOX",false,rose){support()})
-        addView(action("RefreshCw","Refresh chats"){engine.ping();settingsPage();toast("Checking for messages")})
+        addView(action("RefreshCw","Refresh chats"){engine.ping();toast("Checking for messages")})
     })
     val box=content()
     box.addView(row().apply{
@@ -47,16 +48,18 @@ fun MainActivity.settingsPage(){
     val first=panel(box)
     entry(first,"Palette","Appearance","Theme, chat wallpaper and text size"){appearance()}
     entry(first,"ShieldCheck","Privacy & security","Chat lock, typing and previews",teal){security()}
-    entry(first,"Bell","Notifications","Sounds, categories and background sync",blue){alertsPage()}
+    entry(first,"Bell","Notifications","Categories, sounds and server alerts",blue){alertsPage()}
+    entry(first,"Zap","Power mode",if(prefs.optBoolean("power"))"On · foreground only" else "Off · manage background activity",teal){powerPage()}
     entry(first,"HardDrive","Files & storage","Downloads and local media",rose){storage()}
     entry(first,"Bookmark","Saved messages","Your private bookmarks"){home("Saved")}
     section(box,"KOX Chat")
     val second=panel(box)
+    entry(second,"LogIn","Rejoin an earlier room","Use a code from your previous app"){confirm("Rejoin by code","Copy a room code from your earlier device and get the owner’s approval. This cannot restore old private keys, owner rights or local files.","Enter code"){startRoom(true)}}
     entry(second,"QrCode","Share KOX Chat",tint=teal){sharePage()}
     entry(second,"Heart","Support KOX",tint=rose){support()}
     entry(second,"Info","About, privacy and terms",tint=blue){about()}
     entry(second,"Database","Data controls",tint=rose){dataPage()}
-    box.gap(12);hint(box,"KOX Chat 2.6.0   ·   Native Android");box.gap(12)
+    box.gap(12);hint(box,"KOX Chat 2.7.0   ·   Native Android");box.gap(12)
     tabs()
 }
 fun MainActivity.appearance(){
@@ -105,7 +108,7 @@ fun MainActivity.unlockControls(){
             if(asking)return@button
             asking=true
             val digits=code.text.toString();val salt=prefs.str("salt")
-            engine.read({pinDigest(digits,salt)}){value->
+            engine.unlock({pinDigest(digits,salt)}){value->
                 asking=false
                 if(locked){
                     if(MessageDigest.isEqual(value,prefs.str("pinHash").un64()))unlockNow()
@@ -121,13 +124,13 @@ fun MainActivity.unlockControls(){
     }
     if(prefs.optBoolean("lock")||!prefs.has("pinHash"))root.addView(button(if(prefs.has("pinHash"))"Use device lock" else "Unlock",true){
         val i=getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Unlock KOX Chat",null)
-        if(i==null)toast("Set a device screen lock first")else{auth=true;startActivityForResult(i,70)}
+        if(i==null)launch(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))else{auth=true;startActivityForResult(i,70)}
     })
 }
 fun MainActivity.security(){
     val box=page("Privacy & security")
     section(box,"Chat lock")
-    if(getSystemService(KeyguardManager::class.java).isDeviceSecure)option(box,"Use Android device lock","lock"){security()}
+    if(getSystemService(KeyguardManager::class.java).isDeviceSecure||prefs.optBoolean("lock"))option(box,"Use Android device lock","lock"){security()}
     entry(box,"KeyRound",if(prefs.has("pinHash"))"Change app PIN" else "Set app PIN","4 to 10 digits"){
         val first=pinInput();val again=pinInput().apply{hint="Repeat PIN"}
         val form=col().pad(16).apply{addView(first);gap();addView(again)}
@@ -167,6 +170,28 @@ fun MainActivity.screenProtection(){
     if(locked||prefs.optBoolean("secure",true))window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
 }
+fun MainActivity.powerPage(){
+    val box=page("Power mode")
+    val hero=panel(box)
+    hero.addView(artIcon("Zap",54,highlight).apply{pad(10)})
+    hero.addView(label("Use less battery",21,true).pad(14,2))
+    hero.addView(label("Check every 3 seconds while open. Stop network checks and pause unfinished uploads when you leave.",15,false,sub).pad(14,12))
+    box.gap()
+    val power=prefs.optBoolean("power")
+    val info=label("",14,false,sub).pad(6,12)
+    fun explain(v:Boolean){
+        info.text=if(v)"On · No background sync. Stay online until server alerts are disconnected. Messages arrive when you reopen KOX." else "Off · Check every second while open. Optional browser alerts can reach you after you close KOX."
+    }
+    explain(power)
+    box.addView(toggle("Power mode",power){v->
+        engine.power=v;prefs.put("power",v);savePrefs()
+        if(v){manager.cancelAll();db.remove("local","pair")}
+        engine.rebind();explain(v)
+    })
+    box.addView(info)
+    entry(box,"Bell","Notifications"){alertsPage()}
+    hint(box,"Files are downloaded only when you choose to download, preview or save them.")
+}
 fun MainActivity.alertsPage(){
     val box=page("Notifications")
     val on=allowed()&&prefs.optBoolean("notify")
@@ -175,21 +200,27 @@ fun MainActivity.alertsPage(){
             if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),12)
             else launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
         }else{
-            prefs.put("notify",v);savePrefs();setupAlerts(v);alertsPage()
+            prefs.put("notify",v);savePrefs();setupAlerts(v);engine.rebind();alertsPage()
         }
     })
-    hint(box,if(on)"Android schedules background checks. Battery restrictions may delay alerts." else "Turn on alerts to receive updates when KOX is closed.")
+    section(box,"Server alerts")
+    val linked=db.get("local","push")!=null
+    if(prefs.optBoolean("power"))entry(box,"Zap","Paused by Power mode","Checks run only while KOX is open"){powerPage()}
+    else if(!on)hint(box,"Allow notifications to set up delivery.")
+    else{
+        hint(box,"When KOX is closed, your browser can show private alerts from the server. Allow notifications there too. These alerts never include message text.")
+        entry(box,"BellRing",if(linked)"Browser linked · pair again" else "Connect server alerts","Opens a one-time browser setup"){
+            val n=Keys.bytes(32).hex()
+            db.put("local","pair",obj("nonce" to n,"until" to now()+300000))
+            launch(Intent(Intent.ACTION_VIEW,Uri.parse(SITE+"mobile/pair.html#"+n)))
+        }
+        if(linked)entry(box,"BellOff","Disconnect browser"){db.remove("local","push");engine.rebind();alertsPage()}
+    }
     if(on){
-        section(box,"Background delivery")
-        box.addView(toggle("Live sync for one hour",engine.live){
-            val i=Intent(this,LiveSync::class.java)
-            if(it)runCatching{startForegroundService(i)}.onFailure{toast("Live sync is unavailable")} else stopService(i)
-        })
-        hint(box,"Keeps a visible notification while checking more often. Uses extra battery and mobile data.")
         section(box,"Notify me about")
-        for((k,t) in listOf("messages" to "Messages","files" to "Files and photos","requests" to "Requests and approvals","online" to "Online status","sounds" to "Notification sounds"))option(box,t,k,true)
-        option(box,"Show message previews","preview")
-        hint(box,"App lock hides the sender and message in all notifications. Mute individual rooms in chat settings.")
+        for((k,t) in listOf("messages" to "Messages","files" to "Files and photos","requests" to "Requests and approvals","online" to "Online status","sounds" to "Notification sounds"))option(box,t,k,true){engine.rebind()}
+        option(box,"App message previews","preview")
+        hint(box,"Locking KOX hides previews. You can mute individual rooms in chat settings.")
         box.addView(button("Send test notification"){
             alert(prefs,"messages","","KOX Chat","Test notification received")
             if(!prefs.optBoolean("messages",true))toast("Message alerts are disabled")
@@ -202,7 +233,7 @@ fun MainActivity.storage(){
     val usage=label("Checking storage…",18,true);box.addView(usage)
     engine.read({File(filesDir,"parts").walkTopDown().filter{it.isFile}.sumOf{it.length()}}){usage.text=android.text.format.Formatter.formatFileSize(this,it)+" of cached media"}
     hint(box,"Server copies expire after 24 hours once delivered, or after 48 hours if still undelivered. Local history stays here.")
-    option(box,"Auto-download media","auto")
+    entry(box,"HardDriveDownload","Manual downloads","Only files you choose are downloaded"){manageData()}
     hint(box,"Files up to 1 GB each. APK and EXE files are blocked. Save a file to open it with another Android app.")
     entry(box,"Database","Manage local history"){manageData()}
 }
@@ -260,14 +291,14 @@ fun MainActivity.support(){
 }
 fun MainActivity.about(){
     val box=page("About KOX Chat")
-    box.addView(logo(70));box.addView(label("KOX Chat 2.6.0",22,true))
+    box.addView(logo(70));box.addView(label("KOX Chat 2.7.0",22,true))
     hint(box,"Native Android edition. Share a code to start an approval-only private chat or a group of up to 200 people.")
     section(box,"Privacy policy")
     hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. People with your room code can see your owner name and shared photo. Join requests share your name and birth date with the owner.")
     hint(box,"A device key protects the local database. Reset in Data controls before uninstalling to remove server data. Uninstalling alone loses your keys. Exported files and other members’ copies can remain.")
     section(box,"Terms & conditions")
     hint(box,"Use KOX lawfully. Only share material you have permission to share. Do not impersonate people, distribute malware or send abusive content. Keep backup copies of important files. Delivery and storage are not guaranteed.")
-    entry(box,"ExternalLink","Builds and updates"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/rkarthickbillionaire-jp67/nezuko-/actions")))}
+    entry(box,"RefreshCw","Builds and updates"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/rkarthickbillionaire-jp67/nezuko-/actions")))}
     for(n in listOf("manrope","lucide"))entry(box,"FileText",n.replaceFirstChar{it.uppercase()}+" license"){
         confirm("License",assets.open("$n-license.txt").bufferedReader().use{it.readText()},"Done"){}
     }

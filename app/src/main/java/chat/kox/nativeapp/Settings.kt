@@ -23,7 +23,9 @@ fun MainActivity.photo(fn:(String)->Unit){
 }
 fun MainActivity.handleResult(code:Int,result:Int,data:Intent?){
     auth=false
-    if(result!=Activity.RESULT_OK)return
+    if(!locked)api.paused=false
+    val export=if(code==22)db.get("local","export").also{db.remove("local","export")} else null
+    if(result!=Activity.RESULT_OK){fileRoom=null;pendingFile=null;return}
     if(code==70){unlockNow();return}
     val s=fileRoom
     val uri=data?.data
@@ -33,7 +35,13 @@ fun MainActivity.handleResult(code:Int,result:Int,data:Intent?){
             val items=if(clip!=null)(0 until clip.itemCount).mapNotNull{clip.getItemAt(it).uri} else listOfNotNull(uri)
             items.distinct().forEach{engine.attach(s,it)}
         }
-        22->if(s!=null&&uri!=null)pendingFile?.let{engine.download(s,it,uri)}
+        22->if(uri?.scheme=="content"&&export!=null){
+            val rid=export.str("rid")
+            val room=db.get("rooms",rid)
+            val message=db.get(rid,export.optLong("seq").toString())
+            if(room!=null&&message!=null&&media.full(message))engine.download(room,message,uri)
+            else toast("The file is no longer available on this device.")
+        }
         23->if(uri!=null){
             val done=imageAction
             imageAction=null

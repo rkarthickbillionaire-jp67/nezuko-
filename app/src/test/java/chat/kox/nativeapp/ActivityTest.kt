@@ -74,4 +74,65 @@ class ActivityTest {
         assertFalse(card.has("dob"))
         assertEquals("",card.str("photo"))
     }
+    @Test fun saveEncryptedFileToProvider(){
+        val context=RuntimeEnvironment.getApplication()
+        val media=Media(context,Api())
+        val key=Keys.bytes(32)
+        val file=uuid()
+        val data="Save me exactly".bytes()
+        val s=obj("raw" to key.b64())
+        val m=obj("file" to file,"name" to "notes.txt","size" to data.size)
+        val dir=media.parts(file)
+        try{
+            dir.mkdirs()
+            dir.resolve("0").writeBytes(Keys.crypt(key,"file:$file:0",data,true))
+            dir.resolve("done").createNewFile()
+            val uri=android.net.Uri.parse("content://provider/exported")
+            val out=java.io.ByteArrayOutputStream()
+            Shadows.shadowOf(context.contentResolver).registerOutputStream(uri,out)
+            media.export(s,m,uri)
+            assertArrayEquals(data,out.toByteArray())
+            assertArrayEquals(data,media.preview(s,m))
+            dir.resolve("0").writeBytes(Keys.bytes(40))
+            assertTrue(runCatching{media.export(s,m,uri)}.isFailure)
+        }finally{dir.deleteRecursively();media.close()}
+    }
+    @Test fun serverPairingChecksNonceAndExpiry(){
+        val nonce=Keys.bytes(32).hex()
+        val pending=obj("nonce" to nonce,"until" to now()+15000)
+        val sub=obj("endpoint" to "https://fcm.googleapis.com/example","keys" to obj("auth" to "a".repeat(22),"p256dh" to "b".repeat(87)))
+        assertNotNull(validSubscription(nonce,pending,sub.toString()))
+        assertNull(validSubscription("0",pending,sub.toString()))
+        assertNull(validSubscription(nonce,pending.put("until",0),sub.toString()))
+        assertNull(validSubscription(null,null,sub.toString()))
+    }
+    @Test fun foregroundQueueAndPowerMode(){
+        val context=RuntimeEnvironment.getApplication()
+        val db=Store(context,SecretKeySpec(Keys.bytes(32),"AES"))
+        val sent=java.util.concurrent.CopyOnWriteArrayList<String>()
+        val api=object:Api("http://127.0.0.1:1"){
+            override fun send(s:J,d:J):J{
+                sent.add(d.str("text"))
+                return obj("seq" to sent.size,"sent" to java.time.Instant.now().toString())
+            }
+        }
+        val room=obj("rid" to uuid(),"id" to uuid(),"state" to "host")
+        val engine=Engine(context,db,api)
+        try{
+            db.save(room)
+            engine.power=true
+            for(i in 1..5)engine.enqueue(room,obj("text" to i.toString()))
+            assertEquals(0,sent.size)
+            engine.enabled=true
+            val end=now()+5000
+            while(db.list("out").isNotEmpty()&&now()<end)Thread.sleep(15)
+            assertEquals(listOf("1","2","3","4","5"),sent.toList())
+            assertEquals(5,db.list(room.str("rid")).size)
+            assertEquals(0,db.list("out").size)
+            engine.enabled=false
+            assertTrue(api.paused)
+            engine.enqueue(room,obj("text" to "6"))
+            assertEquals(1,db.list("out").size)
+        }finally{engine.close();db.close()}
+    }
 }

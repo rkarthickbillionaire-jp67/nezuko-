@@ -7,10 +7,10 @@ import android.os.*
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.Color
-import java.util.concurrent.Future
+
 
 class Kox:Application(){
-    val engine by lazy{Engine(this).also{it.start()}}
+    val engine by lazy{Engine(this)}
 }
 val Context.shared get()=(applicationContext as Kox).engine
 val Context.manager get()=getSystemService(NotificationManager::class.java)
@@ -24,16 +24,8 @@ fun Context.openRoom(id:String):PendingIntent{
     return PendingIntent.getActivity(this,0,target,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 fun Context.setupAlerts(on:Boolean){
-    val scheduler=getSystemService(JobScheduler::class.java)
-    if(!on||!allowed()){
-        scheduler.cancel(260)
-        stopService(Intent(this,LiveSync::class.java))
-        manager.cancelAll()
-        return
-    }
-    if(scheduler.getPendingJob(260)==null)scheduler.schedule(
-        JobInfo.Builder(260,ComponentName(this,InboxJob::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(15*60_000L).setPersisted(true).build())
+    getSystemService(JobScheduler::class.java).cancel(260)
+    if(!on||!allowed())manager.cancelAll()
 }
 fun J.protected()=optBoolean("lock")||has("pinHash")
 fun alertContent(prefs:J,category:String,title:String,body:String):Pair<String,String>?{
@@ -62,38 +54,34 @@ fun Context.alert(p:J,category:String,rid:String,title:String,body:String){
         .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE).build()
     runCatching{manager.notify(rid,261,n)}
 }
-class InboxJob:JobService(){
-    private var work:Future<*>?=null
-    override fun onStartJob(params:JobParameters):Boolean{
-        if(!allowed()||shared.enabled||shared.live)return false
-        work=shared.checkInbox{jobFinished(params,false)}
-        return true
-    }
-    override fun onStopJob(params:JobParameters):Boolean{work?.cancel(false);return false}
-}
-class LiveSync:Service(){
-    private val timer=Handler(Looper.getMainLooper())
-    override fun onBind(i:Intent?)=null
-    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        if(intent?.action=="stop"||!allowed()){stopSelf();return START_NOT_STICKY}
-        manager.createNotificationChannel(NotificationChannel("live","Live sync",NotificationManager.IMPORTANCE_LOW))
-        val stop=PendingIntent.getService(this,1,Intent(this,LiveSync::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE)
-        val n=Notification.Builder(this,"live").setSmallIcon(R.drawable.alert).setContentTitle("KOX Chat · Live sync")
-            .setContentText("Checking for messages for up to one hour").setOngoing(true)
-            .setContentIntent(openRoom("")).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
-        try{startForeground(270,n)}catch(_:RuntimeException){stopSelf();return START_NOT_STICKY}
-        shared.live=true
-        timer.removeCallbacksAndMessages(null)
-        timer.postDelayed({stopSelf()},3600_000L)
-        return START_NOT_STICKY
-    }
-    override fun onTimeout(startId:Int,fgsType:Int){stopSelf()}
-    override fun onDestroy(){timer.removeCallbacksAndMessages(null);shared.live=false;super.onDestroy()}
-}
+fun validSubscription(nonce:String?,pending:J?,subscription:String?):J?=runCatching{
+    require(nonce!=null&&nonce.matches(Regex("[0-9a-f]{64}"))&&pending!=null&&pending.str("nonce")==nonce&&pending.optLong("until")>now())
+    require(subscription!=null&&subscription.length<4000)
+    val sub=J(subscription)
+    val u=java.net.URI(sub.getString("endpoint"))
+    require(u.scheme=="https"&&u.host in listOf("fcm.googleapis.com","updates.push.services.mozilla.com","push.services.mozilla.com")&&u.userInfo==null&&u.port==-1)
+    require(sub.sub("keys").str("auth").matches(Regex("[a-zA-Z0-9_-]{22}"))&&sub.sub("keys").str("p256dh").matches(Regex("[a-zA-Z0-9_-]{87}")))
+    sub
+}.getOrNull()
 fun MainActivity.goToAlert(i:Intent?){
-    if(i?.action!="chat.kox.OPEN")return
-    opening=i.data?.lastPathSegment.orEmpty()
-    i.action=null
+    val u=i?.data?:return
+    if(u.scheme=="koxalerts"&&u.host=="pair"){
+        val sub=validSubscription(u.getQueryParameter("nonce"),db.get("local","pair"),u.getQueryParameter("sub"))
+        i.data=null
+        if(sub==null||prefs.optBoolean("power")||!prefs.optBoolean("notify"))return toast("Please start pairing again from Notifications.")
+        db.remove("local","pair")
+        db.put("local","push",sub)
+        engine.rebind()
+        if(!locked)alertsPage()
+        toast("Browser linked. Connecting rooms…")
+        return
+    }
+    opening=when{
+        u.scheme=="https"&&u.host=="kox-chat.vercel.app"&&u.path=="/mobile/open.html"->u.fragment
+        u.scheme in listOf("koxalerts","kox")&&u.host=="chat"->u.lastPathSegment
+        else->null
+    }.orEmpty()
+    i.data=null
     if(!locked)showOpening()
 }
 fun MainActivity.showOpening(){

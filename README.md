@@ -1,21 +1,20 @@
-# KOX Chat for Android · 2.6.0
+# KOX Chat for Android · 2.7.0
 
 Native Kotlin app for Android 8.0 and newer. Android views render the entire app. The client contacts the KOX Chat Vercel API over HTTPS. Neon and media credentials stay on the server. The repository contains the Android client only. Keep the Vercel Git deployment setting disabled for this repository so Android builds do not replace the website.
 
-## Upgrading from 2.5
+## Upgrading from 2.6
 
-This test build uses a separate application ID, `chat.kox.mobile`. GitHub generated a temporary signing certificate for 2.5.0. Keep the older app installed to retain its chat keys and local files. Rejoin through a code and approval. Existing chat owners keep owner privileges in the installation where they created the room. Full two-person rooms may need a new room for a new installation.
+The 2.7 release uses the same application ID, `chat.kox.mobile`, with version code 270. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
 
-## Run
+## Release build
 
-Open the project in Android Studio or use JDK 17 with Android SDK 35 and Build Tools 35.0.0.
+Use JDK 17 with SDK 35 and Android Build Tools 35.0.0.
 
 ```sh
-./gradlew testDebugUnitTest assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+bash gradlew testDebugUnitTest assembleRelease -x lintVitalRelease
 ```
 
-GitHub Actions builds a debug APK, verifies the signing structure and includes a SHA-256 checksum in the KOX-Chat-Android-2.6.0 artifact. This is for testing only. Each clean runner generates a different debug key. Switching between builds with different signing keys requires uninstalling the previous app, which erases the local keys and history. For distribution, use a stable private release key outside the repository.
+GitHub Actions archives the unsigned release and checksum. Sign it privately with the same release key for 2.7 and every upgrade, then verify with `apksigner verify --verbose --print-certs`. The 2.7 signer certificate SHA-256 fingerprint is `38:68:0A:27:D3:E8:37:11:82:4F:2D:86:B9:06:DC:86:2D:9C:68:FF:52:B9:26:DB:63:EC:EB:55:4C:49:39:2C`. Increase the version code each time. Keep private keys and passwords outside Git and CI artifacts. The Vercel version field is advisory only.
 
 ## First conversation
 
@@ -33,12 +32,14 @@ The app uses P-256 key agreement and AES-GCM compatible with KOX web. The Androi
 
 Open Settings → Notifications, enable alerts and grant Android permission. Choose categories, sound and previews. Room settings can mute a conversation. When the app lock is on, previews stay private. Tapping a notification selects the matching room after unlocking.
 
-In the foreground KOX refreshes the current conversation and checks other rooms in rotation. With notifications enabled, JobScheduler requests periodic checks about every 15 minutes with network access. Actual delivery depends on Android scheduling, battery and network conditions. Live sync is an optional one-hour foreground data sync with a visible stop button. There is no Firebase or always-on push provider. Force-stopping the app suspends delivery. Pending uploads and large transfers are best kept in the foreground.
+Normal mode targets one-second foreground checks, with active-room priority, batched inbox checks and a separate outbox. Timing depends on network conditions and server load. No periodic job or continuous background service is installed. For optional closed-app alerts, choose Connect server alerts, allow notifications in a supported browser and return to KOX. A dedicated browser service worker receives generic messages through Web Push. The browser requires permission and network access. No message text or decryption key is passed to the browser for these alerts. Reconnect after clearing browser data.
+
+Power mode reduces foreground checks to about every three seconds. It stops polling and pauses network activity when the app leaves the foreground. Enable it while online and wait for server disconnection before closing if browser alerts were linked. Pending changes are retried in the foreground. Alerts already sent to the browser may still arrive.
 
 ## Local data
 
-Android Keystore protects database records. The optional 4–10 digit PIN gates the app interface. It does not change the keystore key. The system device lock can be used instead or as a fallback. Hide a chat by holding it, then restore it under History → Hidden. Drafts are local. The image and text preview supports files up to 12 MiB. Other documents including PDFs can be saved and opened in an Android app. Donation requests use the existing server and require a UPI app.
+Android Keystore protects database records. The optional 4–10 digit PIN gates the app interface. It does not change the keystore key. The system device lock can be used instead or as a fallback. Hide a chat by holding it, then restore it under History → Hidden. Drafts are local. Download full files manually. Image, text and PDF previews support files up to 12 MiB. Other documents can be saved and opened in an Android app. Donation requests use the existing server and require a UPI app.
 
 ## Tests
 
-JVM and Robolectric tests cover key agreement, authenticated messages, file rules, screen navigation, layouts, notification privacy and routing, PINs, date checks and encrypted local history. Rendered screens are in app/build/screens and use fictional sample messages. Tests do not contact production or emulate a physical phone’s hardware keystore. Validate battery behavior, large files, different screen sizes, accessibility and interrupted transfers on devices before distributing a release build.
+JVM and Robolectric tests cover queued message ordering, power mode, encrypted file export, pairing validation, key agreement, authenticated messages, file rules, screen navigation, layouts, notification privacy and routing, PINs, date checks and encrypted local history. Rendered screens are in app/build/screens and use fictional sample messages. Tests do not contact production or emulate a physical phone’s hardware keystore. Validate battery behavior, large files, different screen sizes, accessibility and interrupted transfers on devices before distributing a release build.

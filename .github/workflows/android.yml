@@ -33,19 +33,18 @@ jobs:
       - name: Install Android SDK components
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - name: Test Kotlin code and assemble debug APK
-        run: bash gradlew --no-daemon testDebugUnitTest assembleDebug
-      - name: Verify APK signing and record checksum
+      - name: Test Kotlin code and assemble unsigned release APK
+        run: bash gradlew --no-daemon testDebugUnitTest assembleRelease -x lintVitalRelease
+      - name: Record checksum before offline signing
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk KOX-Chat-2.6.0.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose KOX-Chat-2.6.0.apk
-          sha256sum KOX-Chat-2.6.0.apk > KOX-Chat-2.6.0.sha256
+          cp app/build/outputs/apk/release/app-release-unsigned.apk KOX-Chat-2.7.0-unsigned.apk
+          sha256sum KOX-Chat-2.7.0-unsigned.apk > KOX-Chat-2.7.0.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: KOX-Chat-Android-2.6.0
+          name: KOX-Chat-Android-2.7.0
           path: |
-            KOX-Chat-2.6.0.apk
-            KOX-Chat-2.6.0.sha256
+            KOX-Chat-2.7.0-unsigned.apk
+            KOX-Chat-2.7.0.sha256
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4

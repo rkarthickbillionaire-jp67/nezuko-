@@ -20,9 +20,38 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     private val main=Handler(Looper.getMainLooper())
     val media=Media(context,api)
     val progress=ConcurrentHashMap<String,String>()
-    @Volatile var live=false
+    private val sender=Executors.newSingleThreadExecutor()
+    private val writes=Executors.newSingleThreadExecutor()
+    private val binding=Executors.newSingleThreadExecutor()
+    private val unlocking=Executors.newSingleThreadExecutor()
+    private val waking=java.util.concurrent.atomic.AtomicBoolean()
+    private val dirty=java.util.concurrent.atomic.AtomicBoolean(true)
+    @Volatile var power=false
+    private var timer:ScheduledFuture<*>?=null
+    private var checked=0L
     @Volatile var visible=false
     @Volatile var enabled=false
+        @Synchronized set(value){
+            if(field==value)return
+            field=value
+            timer?.cancel(false)
+            lastCycle=0L
+            if(value){
+                api.paused=false
+                dirty.set(true)
+                timer=serial.scheduleAtFixedRate({cycle()},0,1000,TimeUnit.MILLISECONDS)
+            }else{
+                if(power)api.pause()
+                db.dropCache()
+            }
+        }
+    fun unlock(work:()->ByteArray,done:(ByteArray)->Unit){
+        val current=event
+        unlocking.execute{
+            val result=runCatching(work).getOrElse{byteArrayOf()}
+            main.post{if(event===current&&visible)done(result) else emit("unlockCancelled")}
+        }
+    }
     private val reader=Executors.newSingleThreadExecutor()
     fun <T> read(work:()->T,done:(T)->Unit){
         val current=event
@@ -31,23 +60,59 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
             catch(_:Exception){emit("error","Unable to load local messages")}
         }
     }
-    fun checkInbox(done:()->Unit)=serial.submit{
-        try{
-            if(db.get("local","prefs")?.optBoolean("notify")==true&&!enabled){
-                val all=db.list("rooms").filter{it.ready()||it.str("state")=="pending"}
-                val deadline=now()+90000
-                for(s in all){
-                    if(enabled||now()>deadline)break
-                    sync(s)
-                }
-                confirm()
-            }
-        }finally{main.post{done()}}
+    fun rebind(){
+        dirty.set(true)
+        if(enabled)syncBindings()
     }
-    fun ping(){serial.execute{if(enabled)runCatching{flush();db.get("rooms",focus)?.let{sync(it)}}}}
+    private fun syncBindings(){
+        if(!dirty.getAndSet(false))return
+        binding.execute{
+            try{
+                val prefs=db.get("local","prefs")?:J()
+                val sub=if(prefs.optBoolean("notify")&&!power&&context.allowed())db.get("local","push") else null
+                val kinds=A()
+                if(prefs.optBoolean("messages",true))kinds.put("message")
+                if(prefs.optBoolean("files",true))kinds.put("media")
+                if(prefs.optBoolean("requests",true))for(k in listOf("approved","declined","request","connected"))kinds.put(k)
+                if(prefs.optBoolean("online",true))kinds.put("online")
+                val settings=obj("mobile" to true,"sub" to sub,"kinds" to kinds,"silent" to !prefs.optBoolean("sounds",true))
+                val stamp=if(sub==null)"" else java.security.MessageDigest.getInstance("SHA-256").digest(settings.toString().bytes()).b64()
+                var changed=false
+                for(s in db.list("rooms")){
+                    if(!enabled){dirty.set(true);break}
+                    val rid=s.str("rid")
+                    if(!s.ready()&&s.str("state")!="pending")continue
+                    if(db.get("binding",rid)?.str("stamp").orEmpty()==stamp)continue
+                    changed=true
+                    // Record a pending subscription before I/O so a lost response still gets revoked.
+                    if(sub!=null)db.put("binding",rid,obj("stamp" to "pending"))
+                    try{
+                        api.call("subscribe",settings.copyJson(),s)
+                        db.put("binding",rid,obj("stamp" to stamp))
+                    }catch(_:Exception){dirty.set(true)}
+                }
+                if(changed)emit("bindings",if(dirty.get())"Waiting for connection. Keep KOX open to retry." else if(sub==null)"Server alerts disconnected" else "Server alerts connected")
+            }catch(_:Exception){dirty.set(true)}
+        }
+    }
+    fun ping(){if(enabled){kick();serial.execute{if(enabled)db.get("rooms",focus)?.let{sync(it)}}}}
+    fun queue(s:J,d:J){writes.execute{runCatching{enqueue(s,d)}.onFailure{emit("error","Could not save message. Check device storage.")}}}
+    fun retry(m:J){
+        val mid=m.str("mid")
+        if(mid in active)return
+        if(db.get("out",mid)==null)return
+        m.remove("failed");attempts.remove(mid);db.put("out",mid,m);kick()
+    }
+    fun kick(){
+        if(enabled&&waking.compareAndSet(false,true))sender.execute{
+            waking.set(false)
+            runCatching{flush()}.onFailure{emit("error","Could not open the outbox")}
+        }
+    }
     private fun alert(s:J,kind:String,body:String){
         if(s.optBoolean("muted"))return
         val prefs=db.get("local","prefs")?:return
+        if(!enabled||(!power&&db.get("local","push")!=null&&!db.get("binding",s.str("rid"))?.str("stamp").isNullOrBlank()))return
         context.alert(prefs,kind,s.str("rid"),s.title(),body)
     }
     @Volatile var focus=""
@@ -55,10 +120,10 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     @Volatile var event:((String,String)->Unit)?=null
     private var position=0
     private var tick=0
-    private var sleepTick=0
+    @Volatile private var lastCycle=0L
     private var generation=0
     private val active=ConcurrentHashMap.newKeySet<String>()
-    private val attempts=mutableMapOf<String,Long>()
+    private val attempts=ConcurrentHashMap<String,Long>()
     private fun emit(key:String,value:String=""){ main.post{event?.invoke(key,value)} }
     fun <T> task(work:()->T,done:(T)->Unit={}){
         val current=event
@@ -75,12 +140,12 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         }){done()}
     }
     fun forget(rid:String){
-        db.remove("rooms",rid);db.remove("drafts",rid)
+        db.remove("binding",rid);db.remove("rooms",rid);db.remove("drafts",rid)
         db.list("stars").filter{it.str("rid")==rid}.forEach{db.remove("stars","$rid/"+it.optLong("seq"))}
         db.list("out").filter{it.str("rid")==rid}.forEach{db.remove("out",it.str("mid"))}
         db.list("acks").filter{it.str("rid")==rid}.forEach{db.remove("acks",rid+"/"+it.optLong("seq"))}
         db.list(rid).filter{it.has("file")}.forEach{media.parts(it.str("file")).deleteRecursively()}
-        db.clear(rid)
+        db.clear(rid);db.dropCache()
         emit("update",rid)
     }
     fun hideMessage(rid:String,seq:Long){
@@ -118,7 +183,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         if(!d.has("mid"))d.put("mid",uuid())
         db.put("out",d.getString("mid"),d)
         emit("update",rid)
-        if(enabled||live)serial.execute{runCatching{flush()}}
+        kick()
     }
     fun attach(s:J,uri:Uri) {
         val rid=s.str("rid");val job=uuid()
@@ -126,7 +191,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         transfers.execute{
             try{
                 val d=media.prepare(s,uri){progress[job]=it;emit("transfer",rid)}
-                task({if(db.get("rooms",rid)!=null)enqueue(s,d)})
+                if(db.get("rooms",rid)!=null)enqueue(s,d)
             }catch(e:Exception){emit("error",e.message?:"File unavailable")}
             finally{active.remove(job);progress.remove(job);emit("transfer",rid)}
         }
@@ -134,8 +199,8 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     private fun failJob(d:J,e:Throwable){
         val id=d.str("mid")
         val cause=e.cause?:e
-        attempts[id]=now()+5000
-        if(cause is ApiError && cause.status in listOf(400,403,404,410,422)){
+        attempts[id]=now()+if(cause is ApiError&&cause.status==429)5000 else 900
+        if(cause is ApiError && cause.status in listOf(400,401,403,404,410,413,422)){
             d.put("failed",cause.message)
             db.put("out",id,d)
         }
@@ -144,32 +209,41 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     private fun flush(){
         val jobs=db.list("out").asReversed()
         for(d in jobs){
+            if(!enabled)break
             val mid=d.str("mid")
             if(d.has("failed")||mid in active||(attempts[mid]?:0)>now())continue
             val s=db.get("rooms",d.str("rid"))?:continue
             if(!s.ready())continue
             if(d.has("file")&&!d.optBoolean("uploaded")){
                 if(active.size>=4)continue
-                active.add(mid)
+                if(!active.add(mid))continue
                 transfers.execute{
                     try{
                         media.transfer(s,d,true){pct->progress[mid]="Sending $pct%";emit("transfer",s.str("rid"))}
-                        task({if(db.get("out",mid)!=null)db.put("out",mid,d.put("uploaded",true))})
-                    }catch(e:Exception){task({failJob(d,e)})}
-                    finally{active.remove(mid);progress.remove(mid)}
+                        if(db.get("out",mid)!=null)db.put("out",mid,d.put("uploaded",true))
+                    }catch(e:Exception){failJob(d,e)}
+                    finally{active.remove(mid);progress.remove(mid);kick()}
                 }
                 continue
             }
+            if(!active.add(mid))continue
             try{
+                if(db.get("out",mid)==null)continue
                 val payload=d.copyJson().apply{remove("rid");remove("sender");remove("uploaded")}
                 val ack=api.send(s,payload)
                 d.put("seq",ack.getLong("seq")).put("sent",ack.str("sent"))
-                db.message(s.str("rid"),d)
-                db.remove("out",mid);attempts.remove(mid)
-                db.save(s.put("updated",now()).put("last",d.preview()))
-                emit("update",s.str("rid"))
-            }catch(e:Exception){failJob(d,e);if(e is IOException)break}
-            break
+                val rid=s.str("rid")
+                db.commitSent(rid,mid,d)
+                attempts.remove(mid)
+                emit("update",rid)
+                serial.execute{
+                    db.get("rooms",rid)?.takeIf{it.optLong("after")<d.optLong("seq")}?.let{
+                        db.save(it.put("updated",now()).put("last",d.preview()))
+                        emit("update",rid)
+                    }
+                }
+            }catch(e:Exception){failJob(d,e);if(e is IOException&&e !is ApiError)break}
+            finally{active.remove(mid)}
         }
     }
     fun acknowledge(m:J){
@@ -185,13 +259,14 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         if(s!=null)try{api.call("stored",obj("items" to A(items)),s)}catch(e:ApiError){if(e.status !in listOf(403,410))throw e}
         for(a in items)db.remove("acks",rid+"/"+a.optLong("seq"))
     }
-    fun download(s:J,m:J,to:Uri?=null,preview:Boolean=false){
+    fun download(s:J,m:J,to:Uri?=null,preview:Boolean=false,save:Boolean=false){
         val file=id(m.getString("file"));val rid=s.str("rid")
         if(!active.add(file)){if(preview||to!=null)emit("error","Download already in progress. Try again when it finishes.");return}
         transfers.execute{
             try{
                 media.transfer(s,m,false){progress[file]="Receiving $it%";emit("transfer",rid)}
                 task({if(db.get(rid,m.optLong("seq").toString())!=null)acknowledge(m)})
+                if(save)emit("saveReady",m.toString())
                 if(preview)emit("preview",m.toString())
                 emit("update",rid)
                 if(to!=null){media.export(s,m,to);emit("file",to.toString())}
@@ -207,12 +282,14 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         d.put("seq",seq).put("sender",m.getString("sender")).put("rid",rid).put("sent",m.str("sent")).put("version",m.optLong("edit_version"))
         if(m.str("attachment").isNotEmpty())d.put("file",id(m.str("attachment")))
         if(old!=null)for(k in listOf("star","reactions","votes"))d.put(k,old.opt(k))
+        if(d.str("sender")==s.str("id")&&!d.optBoolean("invalid")&&d.str("mid").isNotEmpty()){
+            db.commitSent(rid,d.str("mid"),d)
+        }
         db.message(rid,d)
         s.put("after",maxOf(seq,s.optLong("after"))).put("last",d.preview()).put("updated",now())
         if(d.str("sender")!=s.str("id")&&!d.optBoolean("invalid")){
-            val prefs=db.get("local","prefs")?:J()
             if(!d.has("file")||media.full(d))acknowledge(d)
-            else if(prefs.optBoolean("auto"))download(s,d)
+
             if(old==null&&(!enabled||focus!=rid)){
                 s.put("unread",s.optInt("unread")+1)
                 alert(s,if(d.has("file"))"files" else "messages",d.preview())
@@ -256,6 +333,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         try{
             val oldState=s.arr("people").rows().associate{it.str("id") to it.optBoolean("online")}
             val v=api.sync(s,activeRoom,activeRoom&&now()-typing<2300)
+            if(v.optInt("android")>270&&checked==0L){checked=now();emit("updateAvailable")}
             if(s.optBoolean("onlineAlerts")&&!s.optBoolean("muted")&&!activeRoom){
                 val person=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")&&it.optBoolean("online")&&oldState[it.str("id")]==false}
                 if(person!=null)alert(s,"online",s.nameOf(person.str("id"))+" is online")
@@ -304,18 +382,37 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
             if(s.toString()!=original){db.save(s);emit("update",rid)}
         }
     }
-    fun start(){
-        serial.scheduleWithFixedDelay({
-            if(enabled||live)runCatching{
-                if(!enabled&&++sleepTick%8!=0)return@runCatching
-                flush()
-                val list=db.list("rooms")
-                if(enabled)list.firstOrNull{it.str("rid")==focus}?.let{sync(it)}
-                val other=list.filter{(!enabled||it.str("rid")!=focus)&&it.str("state") !in listOf("rejected","closed")}
-                if(other.isNotEmpty()&&(!enabled||focus.isEmpty()||tick%3==0))sync(other[position++.mod(other.size)])
-                if(tick++%3==0)confirm()
-            }.onFailure{if(it !is IOException)emit("error","Sync paused. Reopen KOX Chat.")}
-        },200,650,TimeUnit.MILLISECONDS)
+    private fun cycle(){
+        val start=android.os.SystemClock.elapsedRealtime()
+        if(!enabled||lastCycle!=0L&&start-lastCycle<(if(power)2400 else 650))return
+        lastCycle=start
+        kick()
+        runCatching{
+            val list=db.list("rooms").filter{it.str("state") !in listOf("rejected","closed")}
+            if(tick%12==0)syncBindings()
+            list.firstOrNull{it.str("rid")==focus}?.let{if(enabled)sync(it)}
+            val other=list.filter{it.str("rid")!=focus}
+            if(other.isNotEmpty()&&enabled){
+                val next=other[position.mod(other.size)]
+                if(other.size==1||tick%4==0||!next.ready())position++
+                val refresh=linkedSetOf<J>()
+                if(other.size==1||tick%4==0||!next.ready())refresh.add(next)
+                if(other.size>1){
+                    val batch=other.drop((tick%((other.size+29)/30))*30).take(30)
+                    val sessions=A(batch.map{obj("token" to it.str("token"),"after" to it.optLong("after"))})
+                    val updates=api.call("inbox",obj("sessions" to sessions))
+                    for(item in updates.arr("items").rows())batch.find{it.str("rid")==item.str("rid")}?.let{refresh.add(it)}
+                    val exited=updates.arr("exited")
+                    for(i in 0 until exited.length())batch.getOrNull(exited.optInt(i))?.let{refresh.add(it)}
+                }
+                for(s in refresh)if(enabled)sync(s)
+            }
+            if(enabled&&tick++%2==0)confirm()
+        }
     }
-    fun close(){enabled=false;event=null;serial.shutdownNow();reader.shutdownNow();transfers.shutdownNow();media.close()}
+    fun close(){
+        enabled=false;event=null
+        listOf(serial,reader,transfers,sender,writes,binding,unlocking).forEach{it.shutdownNow()}
+        media.close()
+    }
 }

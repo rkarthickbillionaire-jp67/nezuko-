@@ -67,12 +67,21 @@ object Keys {
 }
 
 open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat"){
+    private val calls=java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+    @Volatile var paused=false
+    fun pause(){
+        paused=true
+        val inFlight=calls.toList()
+        if(inFlight.isNotEmpty())Thread{inFlight.forEach{runCatching{it.disconnect()}}}.start()
+    }
     private fun post(action:String,data:J,token:String,binary:ByteArray?=null):ByteArray {
         val u=URL(endpoint)
         require(u.protocol=="https"||u.host=="127.0.0.1")
         val c=u.openConnection() as HttpURLConnection
+        calls.add(c)
         try{
-            c.connectTimeout=12000
+            if(paused)throw java.io.IOException("Paused by Power mode")
+            c.connectTimeout=8000
             c.readTimeout=if(action=="download"||action=="part")60000 else 18000
             c.requestMethod="POST"; c.doOutput=true;c.useCaches=false;c.instanceFollowRedirects=false
             if(binary==null)c.setRequestProperty("Content-Type","application/json")
@@ -91,7 +100,7 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
                 throw ApiError(status,err.ifBlank{"Connection interrupted ($status)"})
             }
             return c.inputStream.use{it.readBytes()}
-        }finally{c.disconnect()}
+        }finally{calls.remove(c);c.disconnect()}
     }
     fun call(action:String,data:J=J(),s:J=J())=J(String(post(action,data,s.str("token")),Charsets.UTF_8))
     fun lookup(code:String)=call("lookup",obj("code" to code)).put("code",code)
@@ -124,7 +133,7 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
         call("decide",q,s)
     }
     fun sync(s:J,active:Boolean,typing:Boolean):J{
-        val q=obj("active" to active,"typing" to typing,"after" to s.optLong("after"),"activity" to s.optLong("activity"),
+        val q=obj("compact" to true,"roster" to s.str("roster"),"active" to active,"typing" to typing,"after" to s.optLong("after"),"activity" to s.optLong("activity"),
             "seen" to if(active&&s.optBoolean("reads",true))s.optLong("after") else 0,
             "hasRoomKey" to s.has("raw"),"hasGroup" to s.has("group"),"groupRev" to s.optInt("groupRev",-1))
         val v=call("sync",q,s)
@@ -137,12 +146,13 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
         s.put("raw",raw)
         if(!s.optBoolean("host"))s.remove("priv")
         if(v.str("group").isNotBlank())s.put("group",Keys.open(k,"group:"+s.str("rid"),v.str("group")) as J)
-        val people=v.arr("people").rows()
+        s.put("roster",v.str("roster"))
+        val people=if(v.isNull("people"))s.arr("people").rows() else v.arr("people").rows()
         val names=s.sub("names")
-        for(p in people)names.put(p.str("id"),runCatching{(Keys.open(k,"name",p.str("label")) as String).take(48)}.getOrDefault("Member"))
+        if(!v.isNull("people"))for(p in people)names.put(p.str("id"),runCatching{(Keys.open(k,"name",p.str("label")) as String).take(48)}.getOrDefault("Member"))
         s.put("names",names).put("title",s.sub("group").str("name").ifBlank{people.firstOrNull{it.str("id")!=s.str("id")}?.let{names.str(it.str("id"))}?:""})
         s.put("code",v.str("code")).put("reads",v.optBoolean("shareReads",true))
-        for(f in listOf("groupRev","policy","defaults","rights","slow","announcements","muted","onlineAlerts","pinned","people","pending"))s.put(f,v.opt(f))
+        for(f in listOf("groupRev","policy","defaults","rights","slow","announcements","muted","onlineAlerts","pinned","people","pending"))if(f !in listOf("people","pending")||!v.isNull(f))s.put(f,v.opt(f))
         return v
     }
     fun decode(s:J,m:J):J{
@@ -154,7 +164,7 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
     fun flags(t:String)=(if(Regex("""(?i)(https?://|www\.|[\w-]+\.[a-z]{2,})""").containsMatchIn(t))4 else 0) or
         (if(t.any{it.isHighSurrogate()||it.code in 0x2600..0x27bf})8 else 0)
     fun encode(s:J,data:J,file:String="")=Keys.seal(s.getString("raw").un64(),"msg:"+s.str("rid")+":"+s.str("id")+":"+file,data)
-    fun send(s:J,d:J):J{
+    open fun send(s:J,d:J):J{
         val file=d.str("file")
         val q=obj("payload" to encode(s,d,file),"clientId" to d.getString("mid"),"poll" to d.has("poll"),
             "direct" to !s.has("group"),"flags" to flags(d.str("text")+d.str("poll")),"category" to d.optInt("category",2))

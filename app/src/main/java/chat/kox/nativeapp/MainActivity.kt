@@ -98,7 +98,15 @@ class MainActivity:Activity(){
         engine.event={key,data->if(!isDestroyed)event(key,data)}
         prefs=db.get("local","prefs")?:J()
         profile=db.get("local","profile")?:J()
-        db.list("drafts").forEach{drafts[it.str("rid")]=it.str("text")}
+        if(prefs.optBoolean("lock")&&!getSystemService(KeyguardManager::class.java).isDeviceSecure&&!prefs.has("pinHash")){
+            // Keep the lock enabled. The lock screen links to Android security settings.
+            toast("Set a device lock in Android settings to unlock KOX.")
+        }
+        engine.power=prefs.optBoolean("power")
+        engine.read({db.list("drafts")}){all->
+            all.forEach{if(it.str("rid")!=rid)drafts.putIfAbsent(it.str("rid"),it.str("text"))}
+            if(all.isNotEmpty()&&listBox!=null)refreshList()
+        }
         applyLook();screenProtection()
         setupAlerts(prefs.optBoolean("notify"))
         if(prefs.protected())lock() else home()
@@ -113,8 +121,7 @@ class MainActivity:Activity(){
         engine.visible=true;engine.enabled=!locked
         if(screen=="Chat"){engine.focus=rid;refreshChat();manager.cancel(rid,261)}
         else if(listBox!=null)refreshList()
-        if(!locked)engine.ping()
-        if(screen=="Notifications"&&!asking)alertsPage()
+
     }
     override fun onPause(){rememberDraft();engine.enabled=false;engine.visible=false;engine.typing=0;super.onPause()}
     override fun onStop(){
@@ -127,7 +134,7 @@ class MainActivity:Activity(){
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
         super.onRequestPermissionsResult(code,permissions,results)
         if(code==12){
-            prefs.put("notify",allowed());savePrefs();setupAlerts(allowed())
+            prefs.put("notify",allowed());savePrefs();setupAlerts(allowed());engine.rebind()
             if(!allowed())toast("Notifications are disabled in Android settings")
             if(screen=="Notifications")alertsPage()
         }
@@ -152,8 +159,12 @@ class MainActivity:Activity(){
         unlockControls()
     }
     fun event(key:String,data:String){
+        if(key=="unlockCancelled")asking=false
         if(locked)return
         when(key){
+            "updateAvailable"->toast("A new KOX Chat version is available. Update when convenient.")
+            "bindings"->if(screen=="Power mode"||screen=="Notifications")toast(data)
+            "saveReady"->if(engine.visible){val m=J(data);db.get("rooms",m.str("rid"))?.let{saveAttachment(it,m)}}
             "error"->{busy=false;toast(data)}
             "preview"->if(screen=="Chat")J(data).takeIf{it.str("rid")==rid}?.let{openPreview(session,it)}
             "file"->{
@@ -163,7 +174,12 @@ class MainActivity:Activity(){
             "approved"->if(screen=="Chats"||screen=="History"||(screen=="Chat"&&rid==data))db.get("rooms",data)?.let{room(it)}
             "transfer"->if(rid==data){
                 notice?.text=engine.progress.values.firstOrNull{!it.startsWith("Sending")}.orEmpty()
-                for((id,status) in engine.progress)timeline?.findViewWithTag<TextView>(id)?.text=status
+                for((id,status) in engine.progress){
+                    timeline?.findViewWithTag<TextView>(id)?.text=status
+                    status.substringAfterLast(' ').removeSuffix("%").toIntOrNull()?.let{
+                        timeline?.findViewWithTag<ProgressBar>("bar:$id")?.setProgress(it,true)
+                    }
+                }
             }
             "update"->when{
                 screen=="Chat"&&rid==data->refreshChat()
@@ -225,7 +241,7 @@ class MainActivity:Activity(){
         val animate=screen!=dest
         screen=dest;changed++;engine.focus="";engine.typing=0L
         root.removeAllViews();root.gravity=Gravity.TOP
-        if(animate&&prefs.optBoolean("motion",true)){root.animate().cancel();root.alpha=.72f;root.animate().alpha(1f).setDuration(155).start()}
+        if(animate&&prefs.optBoolean("motion",true)){root.animate().cancel();root.alpha=.88f;root.animate().alpha(1f).setDuration(100).start()}
         listBox=null;editor=null;timeline=null;log=null;notice=null;caption=null;requests=null;quoted=null;reply=null
     }
     fun head(title:String,back:Boolean=true,extra:View?=null){
@@ -387,7 +403,7 @@ class MainActivity:Activity(){
         box.addView(label(if(join)"The owner sees your name and birth date when you request access." else "Anyone with your room code can see your name and optional photo. You approve each member.",15,false,sub))
         box.gap(18)
         val p=profile.copyJson()
-        fun finish(s:J){if(screen=="Start"){session=s;room(s)}}
+        fun finish(s:J){engine.rebind();if(screen=="Start"){session=s;room(s)}}
         if(!join){
             box.addView(button("Create room",true){
                 if(!begin("Creating room…"))return@button

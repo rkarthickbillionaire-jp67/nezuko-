@@ -41,6 +41,7 @@ fun MainActivity.room(s:J){
     root.addView(notice)
     quoted=label("",14,true).apply{visibility=View.GONE;pad(18,9);setOnClickListener{reply=null;visibility=View.GONE}}
     root.addView(quoted)
+    if(rid !in drafts)db.get("drafts",rid)?.let{drafts[rid]=it.str("text")}
     val field=field("Message",drafts[rid]?:"",6500)
     editor=field
     field.setSelection(field.length())
@@ -85,7 +86,7 @@ fun MainActivity.sendText(d:J){
         gravity=Gravity.END;pad(14,9);background=glass(accent);maxWidth=(dm.widthPixels*.75f).toInt()
     },LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.END})
     log?.post{log?.fullScroll(View.FOCUS_DOWN)}
-    engine.task({engine.enqueue(s,d)})
+    engine.queue(s,d)
 }
 fun MainActivity.refreshChat(){
     val target=timeline?:return
@@ -183,9 +184,21 @@ fun MainActivity.refreshChat(){
                 if(m.str("thumb").isNotBlank())card.addView(avatar(m.str("name"),m.str("thumb"),144).apply{
                     background=shape(0,12);clipToOutline=true
                     if(this is ImageView)scaleType=ImageView.ScaleType.FIT_CENTER
-                }) else card.addView(artIcon("FileText",30,muted))
+                }) else card.addView(row().apply{
+                    background=shape(0x19000000,13);pad(10,8)
+                    addView(artIcon(if(media.full(m))"FileCheck2" else "FileDown",26,fg))
+                    addView(label(m.str("name").substringAfterLast('.', "File").uppercase().take(8),12,true,fg).pad(9,2))
+                })
                 add(safe(m.str("name")),16,fg,true)
-                val state=if(media.full(m))"Save or open" else "Download"
+                if(!m.has("seq")){
+                    val mid=m.str("mid")
+                    card.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
+                        tag="bar:$mid"
+                        progressTintList=android.content.res.ColorStateList.valueOf("#73E5FF".color())
+                        progress=engine.progress[mid]?.substringAfterLast(' ')?.removeSuffix("%")?.toIntOrNull()?:0
+                    },minOf(max,dp(218)),dp(10))
+                }
+                val state=if(media.full(m))"On device" else "Tap to download"
                 add(android.text.format.Formatter.formatFileSize(this,m.optLong("size"))+if(m.has("seq"))"  ·  $state" else "",12,muted)
             }else add(safe(m.str("text")),prefs.optInt("size",16),if(safe(m.str("text"))!=m.str("text"))rose else fg)
             val seq=m.optLong("seq")
@@ -204,10 +217,17 @@ fun MainActivity.refreshChat(){
             val read=others.isNotEmpty()&&others.all{it.optLong("seen")>=seq}
             val stamp=when{
                 m.has("failed")->"Failed · tap to retry"
-                seq==0L->engine.progress[m.str("mid")]?:"Queued"
-                else->(if(m.optBoolean("star"))"★  " else "")+(if(m.optLong("version")>0)"edited · " else "")+time+if(mine)if(read)"  ✓✓" else "  ✓" else ""
+                seq==0L->engine.progress[m.str("mid")]?:if(room.optBoolean("offline"))"Offline · retrying" else "Sending…"
+                else->(if(m.optBoolean("star"))"★  " else "")+(if(m.optLong("version")>0)"edited · " else "")+time
             }
-            card.addView(label(stamp,11,false,if(m.has("failed"))rose else muted).apply{pad(2,1)},LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.END})
+            card.addView(label(stamp,11,false,if(m.has("failed"))rose else muted).apply{
+                pad(2,1)
+                if(seq>0&&mine){
+                    val icon=symbol(if(read)"CheckCheck" else "Check",18,if(read)"#60E0FF".color() else muted)
+                    setCompoundDrawables(null,null,icon,null);compoundDrawablePadding=dp(4)
+                    contentDescription=stamp+if(read)" · Read" else " · Sent"
+                }
+            },LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.END})
             if(seq==0L)card.getChildAt(card.childCount-1).tag=m.str("mid")
             card.setOnClickListener{
                 if(seq==0L)queueOptions(m)
@@ -230,7 +250,7 @@ fun MainActivity.refreshChat(){
 fun MainActivity.queueOptions(m:J){
     val mid=m.str("mid")
     if(engine.progress.containsKey(mid))return toast("Transfer in progress")
-    options("Queued message",listOf("Retry" to {engine.task({m.remove("failed");db.put("out",mid,m)}){refreshChat()}},
+    options("Queued message",listOf("Retry" to {engine.task({engine.retry(m)}){refreshChat()}},
         "Remove from queue" to {engine.task({db.remove("out",mid)}){refreshChat()}}))
 }
 fun MainActivity.messageMenu(s:J,m:J){
@@ -255,7 +275,7 @@ fun MainActivity.messageMenu(s:J,m:J){
         val chats=db.list("rooms").filter{it.ready()&&it.str("rid")!=key}
         if(chats.isEmpty())toast("Create or join another chat first")
         else options("Forward to",chats.map{other->other.title() to {
-            engine.task({engine.enqueue(other,obj("text" to safe(m.str("text"))))}){toast("Queued")}
+            engine.queue(other,obj("text" to safe(m.str("text"))));toast("Forwarding…")
         }})
     }
     add("Copy"){copy(safe(m.str("text",m.str("name"))))}
@@ -301,8 +321,12 @@ fun MainActivity.pickFiles(photos:Boolean){
 fun MainActivity.saveAttachment(s:J,m:J){
     val n=runCatching{fileName(m.str("name"))}.getOrElse{return toast("This file type is blocked")}
     val mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(n.substringAfterLast('.').lowercase())?:"application/octet-stream"
+    if(!media.full(m)){engine.download(s,m,save=true);return}
     pendingFile=m;fileRoom=s
-    auth=true;startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,n),22)
+    db.put("local","export",obj("rid" to s.str("rid"),"seq" to m.optLong("seq")))
+    auth=true
+    runCatching{startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,n),22)}
+        .onFailure{auth=false;db.remove("local","export");toast("Enable the Android Files app to save documents.")}
 }
 private val linksRegex=Regex("""(?i)https?://[^\s<>"']+|[\w.%+-]+@[\w.-]+\.[a-z]{2,24}|(?:\b[a-z0-9-]+\.)+[a-z]{2,24}(?:/[^\s<>"]*)?|\+?\d[\d ().-]{5,20}\d""")
 fun MainActivity.safe(text:String):String=linksRegex.replace(text){if(prefs.sub("blocked").has(it.value.trimEnd('.',',','!','?'))) "Scam Link" else it.value}
@@ -355,17 +379,56 @@ fun MainActivity.searchMessages(s:J,filesOnly:Boolean=false){
 
 fun MainActivity.viewAttachment(s:J,m:J){
     val ext=m.str("name").substringAfterLast('.').lowercase()
-    val canView=ext in listOf("jpg","jpeg","png","webp","gif","bmp","txt","csv","log","md","json")&&m.optLong("size") in 1..12_582_912
-    if(!canView)return saveAttachment(s,m)
-    options(m.str("name"),listOf(
-        (if(media.full(m))"Preview" else "Download and preview") to {
-            if(media.full(m))openPreview(s,m) else engine.download(s,m,preview=true)
-        },
-        "Save or open in another app" to {saveAttachment(s,m)}
-    ))
+    val canView=ext in listOf("pdf","jpg","jpeg","png","webp","gif","bmp","txt","csv","log","md","json")&&m.optLong("size") in 1..12_582_912
+    val actions=mutableListOf<Pair<String,()->Unit>>()
+    val cached=media.full(m)
+    if(canView)actions.add((if(cached)"Preview in KOX" else "Download and preview") to {
+        if(cached)openPreview(s,m) else engine.download(s,m,preview=true)
+    })
+    if(!cached)actions.add("Download to encrypted storage" to {engine.download(s,m)})
+    actions.add("Save to device" to {saveAttachment(s,m)})
+    options(m.str("name"),actions)
+}
+fun MainActivity.pdfPage(s:J,m:J,index:Int){
+    val source=screen
+    val ticket=changed
+    engine.read({
+        val file=java.io.File.createTempFile("view-",".pdf",cacheDir)
+        try{
+            val descriptor=android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_WRITE)
+            descriptor.use{fd->
+                val out=java.io.FileOutputStream(file)
+                file.delete()
+                out.use{it.write(media.preview(s,m))}
+                android.system.Os.lseek(fd.fileDescriptor,0,android.system.OsConstants.SEEK_SET)
+                android.graphics.pdf.PdfRenderer(fd).use{pdf->
+                    pdf.openPage(index).use{page->
+                        val scale=1500.0/maxOf(1,page.height,page.width)
+                        val b=Bitmap.createBitmap(maxOf(1,(page.width*scale).toInt()),maxOf(1,(page.height*scale).toInt()),Bitmap.Config.ARGB_8888)
+                        b.eraseColor(Color.WHITE)
+                        page.render(b,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        b to pdf.pageCount
+                    }
+                }
+            }
+        }finally{file.delete()}
+    }){(bitmap,pages)->
+        if(locked||screen!=source||changed!=ticket)return@read
+        clear("Preview");backAction={room(db.get("rooms",s.str("rid"))?:s)}
+        head("PDF preview",true,action("Download","Save to device"){saveAttachment(s,m)})
+        val box=content()
+        box.addView(label(m.str("name"),16,true).pad(0,8))
+        box.addView(ImageView(this).apply{setImageBitmap(bitmap);adjustViewBounds=true;contentDescription="Page "+(index+1)},MATCH,WRAP)
+        box.addView(row().apply{
+            addView(action("ChevronLeft","Previous page"){if(index>0)pdfPage(s,m,index-1)}.apply{isEnabled=index>0;alpha=if(isEnabled)1f else .3f})
+            addView(label("Page ${index+1} of $pages",14,true).apply{gravity=Gravity.CENTER}.flex())
+            addView(action("ChevronRight","Next page"){if(index+1<pages)pdfPage(s,m,index+1)}.apply{isEnabled=index+1<pages;alpha=if(isEnabled)1f else .3f})
+        })
+    }
 }
 fun MainActivity.openPreview(s:J,m:J){
     val name=m.str("name")
+    if(name.endsWith(".pdf",true))return pdfPage(s,m,0)
     engine.read({
         val data=media.preview(s,m)
         if(category(name) in listOf(16,128)){

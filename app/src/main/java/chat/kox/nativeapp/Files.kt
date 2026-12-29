@@ -68,6 +68,7 @@ class Media(val ctx:Context,val api:Api){
                 val buf=ByteArray(BLOCK)
                 var i=0
                 while(true){
+                    if(api.paused)throw IOException("Power mode paused this transfer")
                     var at=0
                     while(at<BLOCK){
                         val n=input.read(buf,at,BLOCK-at)
@@ -125,9 +126,10 @@ class Media(val ctx:Context,val api:Api){
             if(upload){
                 if(i !in received)api.upload(s,file,i,part.readBytes())
             }else{
-                val b=api.download(s,file,i)
+                val saved=if(part.isFile)runCatching{part.readBytes().also{sealPart(s,file,i,it,false)}}.getOrNull() else null
+                val b=saved?:api.download(s,file,i)
                 require(sealPart(s,file,i,b,false).size.toLong()==minOf(bytes-i.toLong()*BLOCK,BLOCK.toLong()))
-                part.writeBytes(b)
+                if(saved==null)part.writeBytes(b)
             }
             synchronized(dir){progress(++done*100/n)}
         }
@@ -150,17 +152,24 @@ class Media(val ctx:Context,val api:Api){
         val dir=parts(file)
         val len=d.getLong("size");require(len in 1..MAX_FILE)
         val n=((len+BLOCK-1)/BLOCK).toInt()
-        fun input():InputStream{
+        fun input()=object:InputStream(){
             var i=0
-            return SequenceInputStream(object:java.util.Enumeration<InputStream>{
-                override fun hasMoreElements()=i<n
-                override fun nextElement():InputStream{
+            var current:ByteArrayInputStream?=null
+            private fun part():ByteArrayInputStream?{
+                if(current?.available()==0)current=null
+                if(current==null&&i<n){
                     val index=i++
-                    return sealPart(s,file,index,dir.resolve(index.toString()).readBytes(),false).inputStream()
+                    val b=sealPart(s,file,index,dir.resolve(index.toString()).readBytes(),false)
+                    require(b.size.toLong()==minOf(len-index.toLong()*BLOCK,BLOCK.toLong()))
+                    current=b.inputStream()
                 }
-            })
+                return current
+            }
+            override fun read():Int=part()?.read()?:-1
+            override fun read(b:ByteArray,off:Int,size:Int):Int=if(size==0)0 else part()?.read(b,off,size)?:-1
         }
         input().use(::validate)
-        cr.openOutputStream(to,"wt")!!.use{out->input().use{it.copyTo(out)}}
+        val stream=cr.openOutputStream(to,"w")?:error("Storage provider unavailable")
+        stream.use{out->input().use{require(it.copyTo(out,65536)==len)};out.flush()}
     }
 }
