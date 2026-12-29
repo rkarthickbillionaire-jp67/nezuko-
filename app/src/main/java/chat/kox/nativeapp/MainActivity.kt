@@ -62,6 +62,7 @@ class MainActivity:Activity(){
     var quoted:TextView?=null
     var requests:LinearLayout?=null
     var reply:J?=null
+    var exportRef:String?=null
     var pendingFile:J?=null
     var fileRoom:J?=null
     var imageAction:((String)->Unit)?=null
@@ -125,6 +126,10 @@ class MainActivity:Activity(){
     }
     override fun onPause(){rememberDraft();engine.enabled=false;engine.visible=false;engine.typing=0;super.onPause()}
     override fun onStop(){
+        if(!auth&&engine.saved.protected()){
+            engine.saved.lock()
+            if(screen=="Saved"&&!locked&&!isFinishing)home("Saved")
+        }
         if(prefs.protected()&&!locked&&!auth&&!isFinishing){
             lastLeave=SystemClock.elapsedRealtime()
             if(prefs.optInt("delay")==0)lock()
@@ -153,7 +158,7 @@ class MainActivity:Activity(){
         }
     }
     fun lock(){
-        locked=true;screenProtection();busy=false;engine.enabled=false;clear("Locked")
+        engine.saved.lock();locked=true;screenProtection();busy=false;engine.enabled=false;clear("Locked")
         root.gravity=Gravity.CENTER
         root.addView(logo(78));root.addView(label("KOX Chat is locked",23,true).apply{gravity=Gravity.CENTER});root.gap(15)
         unlockControls()
@@ -237,6 +242,7 @@ class MainActivity:Activity(){
         rememberDraft()
         currentFocus?.let{getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
         activeSheet?.dismiss();screenDialog?.dismiss();screenDialog=null;backAction=null
+        if(screen=="Saved"&&dest!="Saved")engine.saved.lock()
         if(dest in listOf("Saved","History","Chats"))previousTab=dest
         val animate=screen!=dest
         screen=dest;changed++;engine.focus="";engine.typing=0L
@@ -277,19 +283,21 @@ class MainActivity:Activity(){
     }
     fun confirm(title:String,desc:String,ok:String,fn:()->Unit){
         if(locked)return
-        AlertDialog.Builder(this).setTitle(title).setMessage(desc).setNegativeButton("Cancel",null).setPositiveButton(ok){_,_->fn()}.show().protectDialog()
+        KoxForm(this).setTitle(title).setMessage(desc).setNegativeButton("Cancel",null).setPositiveButton(ok){_,_->fn()}.show().protectDialog()
     }
     fun prompt(title:String,initial:String="",hint:String="",max:Int=512,fn:(String)->Unit){
         val input=field(hint,initial,max)
-        AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancel",null).setPositiveButton("Continue"){_,_->fn(input.text.toString().trim())}.show().protectDialog()
+        KoxForm(this).setTitle(title).setView(input).setNegativeButton("Cancel",null).setPositiveButton("Continue"){_,_->fn(input.text.toString().trim())}.show().protectDialog()
     }
     fun copy(v:String){getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("KOX",v));toast("Copied")}
     fun launch(i:Intent){runCatching{startActivity(i)}.onFailure{toast("No compatible app found")}}
     fun share(v:String)=launch(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,v),"Share"))
     fun home(tab:String="Chats"){
         if(locked)return
+        if(screen=="Saved"&&tab!="Saved")engine.saved.lock()
         clear(tab);query="";filter=if(tab=="History")"Recent" else "All"
         homeHeader(tab)
+        if(tab=="Saved"){savedControls();if(engine.saved.locked())return}
         val search=field(if(tab=="Saved")"Search saved messages" else "Search chats or room codes").apply{
             setCompoundDrawables(symbol("Search",19,sub),null,null,null);compoundDrawablePadding=dp(10);textSize=15f
             minHeight=dp(47);pad(14,9);background=glass(surface,17)
@@ -309,7 +317,22 @@ class MainActivity:Activity(){
             }
             paint();root.addView(filters)
         }
-        listBox=content()
+        if(tab=="Chats"){
+            val host=FrameLayout(this)
+            listBox=col().pad(maxOf(14,(resources.configuration.screenWidthDp-600)/2),8)
+            host.addView(ScrollView(this).apply{
+                addView(listBox,MATCH,WRAP);isFillViewport=true;clipToPadding=false
+                setPadding(0,0,0,dp(86))
+            },MATCH,MATCH)
+            val plus=action("Plus","Start or join a chat",true){startMenu()}.apply{
+                pad(15);background=glass(accent,20);elevation=dp(8).toFloat()
+                if(prefs.optBoolean("motion",true)){scaleX=.86f;scaleY=.86f;animate().scaleX(1f).scaleY(1f).setDuration(180).start()}
+            }
+            host.addView(plus,FrameLayout.LayoutParams(dp(58),dp(58),Gravity.END or Gravity.BOTTOM).apply{
+                marginEnd=dp(20);bottomMargin=dp(16)
+            })
+            root.fill(host)
+        }else listBox=content()
         tabs();refreshList()
     }
     fun startMenu()=options("Start a conversation",listOf("New chat" to {startRoom(false)},"Join chat" to {startRoom(true)}))
@@ -320,7 +343,7 @@ class MainActivity:Activity(){
         val draftKeys=drafts.keys.toSet()
         val hiddenKeys=prefs.sub("hidden").keys().asSequence().toSet()
         engine.read({
-            if(saved)db.list("stars").filter{safe(it.preview()).contains(q,true)}
+            if(saved)engine.saved.entries().filter{safe(it.preview()+" "+it.str("title")+" "+it.str("from")).contains(q,true)}
             else db.list("rooms").filter{
                 (it.str("rid") in hiddenKeys)==(f=="Hidden")&&(it.title()+" "+it.str("code")).contains(q,true)&&when(f){"Drafts"->it.str("rid") in draftKeys;"Unread"->it.optInt("unread")>0;"Groups"->it.has("group");"Direct"->!it.has("group");else->true}
             }
@@ -333,8 +356,9 @@ class MainActivity:Activity(){
             }
             box.gravity=Gravity.TOP
             if(screen=="History")hint(box,"Hold a chat to hide it or restore it to your inbox.")
+            if(saved){items.forEach{savedItem(box,it)};return@read}
             for(s in items){
-                val title=if(saved)safe(s.preview()) else s.title()
+                val title=s.title()
                 val unread=s.optInt("unread")
                 val second=if(saved)"Saved message" else when(s.str("state")){
                     "pending"->"Waiting for approval";"rejected"->"Request declined";"closed"->"Chat closed"
@@ -365,8 +389,7 @@ class MainActivity:Activity(){
                     })
                     setOnClickListener{db.get("rooms",s.str("rid"))?.let{if(saved)jump=s.optLong("seq");room(it)}}
                     setOnLongClickListener{
-                        if(saved){engine.task({db.message(s.str("rid"),s.put("star",false))}){refreshList()}}
-                        else if(!s.ready()&&s.str("state")!="pending")confirm("Remove local history?","This cannot be undone.","Remove"){engine.task({engine.forget(s.str("rid"))})}
+                        if(!s.ready()&&s.str("state")!="pending")confirm("Remove local history?","This cannot be undone.","Remove"){engine.task({engine.forget(s.str("rid"))})}
                         else{
                             val actions=mutableListOf<Pair<String,()->Unit>>()
                             val key=s.str("rid")

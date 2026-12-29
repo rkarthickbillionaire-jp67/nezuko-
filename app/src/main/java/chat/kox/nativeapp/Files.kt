@@ -146,7 +146,7 @@ class Media(val ctx:Context,val api:Api){
         }
         return stream.toByteArray()
     }
-    fun export(s:J,d:J,to:Uri){
+    private fun plainInput(s:J,d:J):InputStream{
         fileName(d.getString("name"))
         val file=id(d.getString("file"));require(full(d))
         val dir=parts(file)
@@ -168,8 +168,13 @@ class Media(val ctx:Context,val api:Api){
             override fun read():Int=part()?.read()?:-1
             override fun read(b:ByteArray,off:Int,size:Int):Int=if(size==0)0 else part()?.read(b,off,size)?:-1
         }
-        input().use(::validate)
+        return input()
+    }
+    fun checkLocal(s:J,d:J){plainInput(s,d).use(::validate)}
+    fun export(s:J,d:J,to:Uri){
+        val len=d.getLong("size")
+        checkLocal(s,d)
         val stream=cr.openOutputStream(to,"w")?:error("Storage provider unavailable")
-        stream.use{out->input().use{require(it.copyTo(out,65536)==len)};out.flush()}
+        stream.use{out->plainInput(s,d).use{require(it.copyTo(out,65536)==len)};out.flush()}
     }
 }

@@ -19,6 +19,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     private val transfers=Executors.newFixedThreadPool(2)
     private val main=Handler(Looper.getMainLooper())
     val media=Media(context,api)
+    val saved=SavedBox(db,media)
     val progress=ConcurrentHashMap<String,String>()
     private val sender=Executors.newSingleThreadExecutor()
     private val writes=Executors.newSingleThreadExecutor()
@@ -141,7 +142,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     }
     fun forget(rid:String){
         db.remove("binding",rid);db.remove("rooms",rid);db.remove("drafts",rid)
-        db.list("stars").filter{it.str("rid")==rid}.forEach{db.remove("stars","$rid/"+it.optLong("seq"))}
+        saved.migrate()
         db.list("out").filter{it.str("rid")==rid}.forEach{db.remove("out",it.str("mid"))}
         db.list("acks").filter{it.str("rid")==rid}.forEach{db.remove("acks",rid+"/"+it.optLong("seq"))}
         db.list(rid).filter{it.has("file")}.forEach{media.parts(it.str("file")).deleteRecursively()}
@@ -151,22 +152,20 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     fun hideMessage(rid:String,seq:Long){
         val key=seq.toString()
         val m=db.get(rid,key)?:return
+        saved.migrate()
         if(m.has("file"))media.parts(m.str("file")).deleteRecursively()
-        db.remove(rid,key);db.remove("stars","$rid/$seq")
+        db.remove(rid,key)
         db.get("rooms",rid)?.let{db.save(it.put("last",db.list(rid,1).firstOrNull()?.preview()?:""))}
     }
     fun cleanRoom(rid:String,items:BooleanArray){
         require(active.isEmpty()){"Wait for transfers to finish"}
         val s=db.get("rooms",rid)?:return
+        saved.migrate()
         val all=db.list(rid,Int.MAX_VALUE)
         if(items[1]||items[2])all.filter{it.has("file")}.forEach{media.parts(it.str("file")).deleteRecursively()}
         if(items[2]){
             db.clear(rid)
             db.save(s.put("last","").put("unread",0))
-        }
-        if(items[0]||items[2])all.filter{it.optBoolean("star")}.forEach{
-            if(items[2])db.remove("stars",rid+"/"+it.optLong("seq"))
-            else db.message(rid,it.put("star",false))
         }
         emit("update",rid)
     }
@@ -174,7 +173,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         require(active.isEmpty()){"Wait for file transfers to finish."}
         api.call("reset",req,db.device())
         generation++
-        db.reset();File(context.filesDir,"parts").deleteRecursively()
+        saved.clear();db.reset();File(context.filesDir,"parts").deleteRecursively()
         progress.clear();attempts.clear();focus=""
     }
     fun enqueue(s:J,d:J){
@@ -200,8 +199,9 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         val id=d.str("mid")
         val cause=e.cause?:e
         attempts[id]=now()+if(cause is ApiError&&cause.status==429)5000 else 900
-        if(cause is ApiError && cause.status in listOf(400,401,403,404,410,413,422)){
+        if(cause is ApiError && cause.status in listOf(400,401,403,404,410,413,422,507)){
             d.put("failed",cause.message)
+            if(cause.status==507)emit("error","Server busy. Please try again later.")
             db.put("out",id,d)
         }
         emit("update",d.str("rid"))
@@ -301,8 +301,9 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         val m=db.get(rid,seq.toString())?:return
         when(val kind=x.str("kind")){
             "delete"->{
+                saved.migrate()
                 if(m.has("file"))media.parts(m.str("file")).deleteRecursively()
-                db.remove(rid,seq.toString());db.remove("stars","$rid/$seq")
+                db.remove(rid,seq.toString())
                 s.put("last",db.list(rid,1).firstOrNull()?.preview()?:"")
                 return
             }
@@ -333,7 +334,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         try{
             val oldState=s.arr("people").rows().associate{it.str("id") to it.optBoolean("online")}
             val v=api.sync(s,activeRoom,activeRoom&&now()-typing<2300)
-            if(v.optInt("android")>270&&checked==0L){checked=now();emit("updateAvailable")}
+            if(v.optInt("android")>280&&checked==0L){checked=now();emit("updateAvailable")}
             if(s.optBoolean("onlineAlerts")&&!s.optBoolean("muted")&&!activeRoom){
                 val person=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")&&it.optBoolean("online")&&oldState[it.str("id")]==false}
                 if(person!=null)alert(s,"online",s.nameOf(person.str("id"))+" is online")

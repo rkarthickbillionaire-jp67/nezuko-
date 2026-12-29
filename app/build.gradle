@@ -4,13 +4,14 @@ apply plugin: 'org.jetbrains.kotlin.android'
 android {
     namespace 'chat.kox.nativeapp'
     compileSdk 35
+    packaging { resources { excludes += ['META-INF/version-control-info.textproto'] } }
     buildToolsVersion '35.0.0'
     defaultConfig {
         applicationId 'chat.kox.mobile'
         minSdk 26
         targetSdk 35
-        versionCode 270
-        versionName '2.7.0'
+        versionCode 280
+        versionName '2.8.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

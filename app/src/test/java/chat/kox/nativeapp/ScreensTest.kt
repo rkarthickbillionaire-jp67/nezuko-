@@ -82,13 +82,20 @@ class ScreensTest {
             assertEquals(own.width,own.getChildAt(0).right)
             val card=own.getChildAt(0) as android.view.ViewGroup
             assertTrue(card.getChildAt(card.childCount-1).contentDescription.endsWith("Read"))
+            val sample=obj("rid" to key,"sender" to me,"seq" to 7,"name" to "Lecture notes.pdf","file" to uuid(),"size" to 400000,"sent" to "2026-12-29T10:17:00Z")
+            local.message(key,sample)
+            a.refreshChat();finishRead()
+            render("file");a.log!!.fullScroll(View.FOCUS_DOWN);render("file")
+            testEngine.saved.save(room,local.get(key,"2")!!)
+            a.home("Saved");finishRead();render("saved")
+            a.room(room);finishRead()
             a.infoPage();render("room")
             a.home();finishRead();render("list")
             testEngine.close();local.reset();local.close()
             a.engine=a.shared
             a.prefs.put("light",true);a.applyLook();a.settingsPage();render("light")
             a.sharePage();render("share")
-            a.support();render("support")
+            a.featureGuide();render("guide")
             a.storage();render("storage")
         }finally{controller.pause().stop().destroy()}
     }

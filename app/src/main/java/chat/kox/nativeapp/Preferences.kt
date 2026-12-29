@@ -29,7 +29,7 @@ fun MainActivity.option(box:LinearLayout,t:String,k:String,default:Boolean=false
 fun MainActivity.settingsPage(){
     clear("Settings")
     head("Settings",false,row().apply{
-        addView(action("Heart","Support KOX",false,rose){support()})
+        addView(action("Menu","Explore features"){featureGuide()})
         addView(action("RefreshCw","Refresh chats"){engine.ping();toast("Checking for messages")})
     })
     val box=content()
@@ -56,10 +56,10 @@ fun MainActivity.settingsPage(){
     val second=panel(box)
     entry(second,"LogIn","Rejoin an earlier room","Use a code from your previous app"){confirm("Rejoin by code","Copy a room code from your earlier device and get the owner’s approval. This cannot restore old private keys, owner rights or local files.","Enter code"){startRoom(true)}}
     entry(second,"QrCode","Share KOX Chat",tint=teal){sharePage()}
-    entry(second,"Heart","Support KOX",tint=rose){support()}
+    entry(second,"Menu","Explore features","Find tools and shortcuts"){featureGuide()}
     entry(second,"Info","About, privacy and terms",tint=blue){about()}
     entry(second,"Database","Data controls",tint=rose){dataPage()}
-    box.gap(12);hint(box,"KOX Chat 2.7.0   ·   Native Android");box.gap(12)
+    box.gap(12);hint(box,"KOX Chat 2.8.0   ·   Native Android");box.gap(12)
     tabs()
 }
 fun MainActivity.appearance(){
@@ -134,7 +134,7 @@ fun MainActivity.security(){
     entry(box,"KeyRound",if(prefs.has("pinHash"))"Change app PIN" else "Set app PIN","4 to 10 digits"){
         val first=pinInput();val again=pinInput().apply{hint="Repeat PIN"}
         val form=col().pad(16).apply{addView(first);gap();addView(again)}
-        AlertDialog.Builder(this).setTitle("Set an app PIN").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
+        KoxForm(this).setTitle("Set an app PIN").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
             val pin=first.text.toString()
             if(!pin.matches(Regex("[0-9]{4,10}"))||pin!=again.text.toString())toast("Enter two matching PINs")
             else{
@@ -239,18 +239,18 @@ fun MainActivity.storage(){
 }
 fun MainActivity.manageData(){
     val box=page("Local history"){storage()}
-    hint(box,"Only removes your selected data from this phone. Exported files, membership and server copies stay intact.")
+    hint(box,"Saved messages stay on your phone. Exported files, membership and server copies stay intact.")
     val list=db.list("rooms")
     if(list.isEmpty())hint(box,"No conversations stored yet.")
     for(s in list){
         val key=s.str("rid")
         entry(box,"MessageCircle",s.title()){
-            val labels=arrayOf("Saved bookmarks","Downloaded media","All local messages, bookmarks and media")
-            val selected=BooleanArray(3)
-            AlertDialog.Builder(this).setTitle(s.title()).setMultiChoiceItems(labels,selected){_,i,v->selected[i]=v}
+            val labels=arrayOf("Downloaded media","Local chat history and media")
+            val selected=BooleanArray(2)
+            KoxForm(this).setTitle(s.title()).setMultiChoiceItems(labels,selected){_,i,v->selected[i]=v}
                 .setNegativeButton("Cancel",null).setPositiveButton("Next"){_,_->
                     if(selected.any{it})confirm("Remove selected items?","This cannot be undone. Expired files cannot be downloaded again.","Remove"){
-                        engine.task({engine.cleanRoom(key,selected)}){if(screen=="Local history"){toast("Local data removed");manageData()}}
+                        engine.task({engine.cleanRoom(key,booleanArrayOf(false,selected[0],selected[1]))}){if(screen=="Local history"){toast("Local data removed");manageData()}}
                     }
                 }.show().protectDialog()
         }
@@ -263,42 +263,16 @@ fun MainActivity.sharePage(){
     box.gap(16);box.addView(label("Scan to open KOX Chat",20,true));box.gap(18)
     box.addView(button("Share link",true){share(SITE)},MATCH,WRAP);box.gap();box.addView(button("Copy link"){copy(SITE)},MATCH,WRAP)
 }
-fun MainActivity.support(){
-    val box=page("Support KOX"){home()}
-    box.addView(artIcon("Heart",52,rose));box.addView(label("Make a donation",22,true))
-    hint(box,"Choose ₹10 to ₹10,000. The payment app shows the payee before you confirm. No payment is made inside KOX.")
-    val amount=field("Amount in rupees","100",5).apply{inputType=InputType.TYPE_CLASS_NUMBER}
-    box.addView(amount);box.gap()
-    box.addView(row().apply{for(n in listOf(50,100,250,500))addView(button("₹$n"){amount.setText(n.toString())}.flex())})
-    box.gap()
-    box.addView(button("Continue to UPI",true){
-        val n=amount.text.toString().toIntOrNull()
-        if(n==null||n !in 10..10000)return@button toast("Choose ₹10 to ₹10,000")
-        if(!begin("Checking payment details…"))return@button
-        engine.task({
-            val c=URL(SITE+"api/donate").openConnection() as HttpURLConnection
-            try{
-                c.doOutput=true;c.requestMethod="POST";c.instanceFollowRedirects=false;c.readTimeout=10000;c.connectTimeout=10000
-                c.setRequestProperty("Content-Type","application/json")
-                c.outputStream.use{it.write(obj("amount" to n).toString().bytes())}
-                check(c.responseCode==200){"Donations are unavailable right now"}
-                val uri=Uri.parse(J(c.inputStream.bufferedReader().use{it.readText()}).getString("uri"))
-                require(uri.scheme=="upi"&&uri.host=="pay"&&uri.getQueryParameter("am")?.toDoubleOrNull()==n.toDouble())
-                uri
-            }finally{c.disconnect()}
-        }){busy=false;if(screen=="Support KOX")launch(Intent(Intent.ACTION_VIEW,it))}
-    })
-}
 fun MainActivity.about(){
     val box=page("About KOX Chat")
-    box.addView(logo(70));box.addView(label("KOX Chat 2.7.0",22,true))
+    box.addView(logo(70));box.addView(label("KOX Chat 2.8.0",22,true))
     hint(box,"Native Android edition. Share a code to start an approval-only private chat or a group of up to 200 people.")
     section(box,"Privacy policy")
     hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. People with your room code can see your owner name and shared photo. Join requests share your name and birth date with the owner.")
     hint(box,"A device key protects the local database. Reset in Data controls before uninstalling to remove server data. Uninstalling alone loses your keys. Exported files and other members’ copies can remain.")
     section(box,"Terms & conditions")
     hint(box,"Use KOX lawfully. Only share material you have permission to share. Do not impersonate people, distribute malware or send abusive content. Keep backup copies of important files. Delivery and storage are not guaranteed.")
-    entry(box,"RefreshCw","Builds and updates"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/rkarthickbillionaire-jp67/nezuko-/actions")))}
+    entry(box,"RefreshCw","Builds and updates"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://kox-chat.vercel.app/#android")))}
     for(n in listOf("manrope","lucide"))entry(box,"FileText",n.replaceFirstChar{it.uppercase()}+" license"){
         confirm("License",assets.open("$n-license.txt").bufferedReader().use{it.readText()},"Done"){}
     }

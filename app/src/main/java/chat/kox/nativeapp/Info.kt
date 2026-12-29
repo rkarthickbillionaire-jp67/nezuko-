@@ -45,6 +45,7 @@ fun MainActivity.infoPage(){
         }.flex())
     })
     box.gap(8)
+    entry(box,"Bookmark","Saved messages","Your private collection"){home("Saved")}
     entry(box,"Files","Shared files","Find media and documents"){searchMessages(s,true)}
     if(!s.ready()){
         box.addView(label("Room status · "+s.str("state")))
@@ -78,11 +79,15 @@ fun MainActivity.infoPage(){
             val bio=field("Group bio",group.str("bio"),160)
             var pic=group.str("photo")
             form.addView(name);form.gap();form.addView(bio);form.gap()
-            val imageButton=button("Choose group photo"){}
-            imageButton.setOnClickListener{photo{pic=it;imageButton.text="Photo ready"}}
+            val imageButton=button("Choose group photo"){}.apply{
+                setCompoundDrawables(symbol("Camera",21,highlight),null,null,null)
+            }
+            val portrait=row().apply{gravity=android.view.Gravity.CENTER;addView(avatar("Group",pic,72))}
+            form.addView(portrait,0);form.addView(android.widget.Space(this),1,android.widget.LinearLayout.LayoutParams(MATCH,dp(14)))
+            imageButton.setOnClickListener{photo{pic=it;imageButton.text="Change photo";portrait.removeAllViews();portrait.addView(avatar("Group",pic,72))}}
             form.addView(imageButton)
-            AlertDialog.Builder(this).setTitle(if(grouped)"Group details" else "Make a group · up to 200").setView(form)
-                .setNegativeButton("Cancel",null).setPositiveButton(if(grouped)"Save" else "Convert"){_,_->
+            KoxForm(this).setTitle(if(grouped)"Group details" else "Create group").setView(form)
+                .setNegativeButton("Cancel",null).setPositiveButton(if(grouped)"Save" else "Create group"){_,_->
                     if(name.text.isBlank())toast("Enter a group name")
                     else{
                         val data=obj("name" to name.text.toString().trim(),"bio" to bio.text.toString().trim(),"photo" to pic)
@@ -100,7 +105,7 @@ fun MainActivity.infoPage(){
             val bit=1 shl i
             form.addView(toggle(name,mask and bit==0){mask=if(it)mask and bit.inv() else mask or bit})
         }
-        AlertDialog.Builder(this).setTitle("Allow members to use").setView(ScrollView(this).apply{addView(form)})
+        KoxForm(this).setTitle("Allow members to use").setView(ScrollView(this).apply{addView(form)})
             .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
                 val body=obj("mask" to mask,"slow" to s.optInt("slow"))
                 if(person!=null)body.put("member",person.str("id"))
@@ -130,7 +135,7 @@ fun MainActivity.infoPage(){
             if(owner)actions.add("Manage admin rights" to {
                 val names=arrayOf("Remove members","Delete messages","Manage permissions","Manage invite code","Edit group","Pin messages")
                 val values=BooleanArray(6){level and (1 shl it)!=0}
-                AlertDialog.Builder(this).setTitle(name).setMultiChoiceItems(names,values){_,i,v->values[i]=v}
+                KoxForm(this).setTitle(name).setMultiChoiceItems(names,values){_,i,v->values[i]=v}
                     .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
                         val selected=values.indices.sumOf{if(values[it])1 shl it else 0}
                         act("role",obj("member" to who,"rights" to selected))

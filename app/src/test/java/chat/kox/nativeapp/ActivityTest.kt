@@ -57,9 +57,22 @@ class ActivityTest {
             }
             val m=obj("rid" to rid,"seq" to 1,"text" to "hello","star" to true)
             db.message(rid,m)
-            assertEquals("hello",db.list("stars").single().str("text"))
-            db.message(rid,m.put("star",false))
-            assertTrue(db.list("stars").isEmpty())
+            val engine=Engine(RuntimeEnvironment.getApplication(),db)
+            val box=engine.saved
+            box.save(s,m)
+            box.password("my password")
+            assertTrue(box.locked())
+            assertTrue(runCatching{box.unlock("not mine")}.isFailure)
+            engine.forget(rid)
+            box.unlock("my password")
+            assertEquals("hello",box.entries().single().str("text"))
+            val zip=java.io.ByteArrayOutputStream()
+            box.export(zip)
+            java.util.zip.ZipInputStream(zip.toByteArray().inputStream()).use{input->
+                assertEquals("Saved messages.json",input.nextEntry.name)
+                assertTrue(String(input.readBytes()).contains("hello"))
+            }
+            box.remove(box.ref(m));assertTrue(box.entries().isEmpty());engine.close()
             db.reset()
             assertTrue(db.list(rid).isEmpty())
             assertNull(db.get("rooms",rid))
@@ -93,6 +106,19 @@ class ActivityTest {
             media.export(s,m,uri)
             assertArrayEquals(data,out.toByteArray())
             assertArrayEquals(data,media.preview(s,m))
+            Store(context,SecretKeySpec(Keys.bytes(32),"AES")).use{db->
+                val rid=uuid()
+                val box=SavedBox(db,media)
+                box.save(s,m.put("seq",12).put("rid",rid))
+                val outZip=java.io.ByteArrayOutputStream()
+                box.password("private password");box.unlock("private password")
+                box.export(outZip)
+                java.util.zip.ZipInputStream(outZip.toByteArray().inputStream()).use{z->
+                    assertEquals("files/1-notes.txt",z.nextEntry.name)
+                    assertArrayEquals(data,z.readBytes())
+                }
+                box.clear();db.reset()
+            }
             dir.resolve("0").writeBytes(Keys.bytes(40))
             assertTrue(runCatching{media.export(s,m,uri)}.isFailure)
         }finally{dir.deleteRecursively();media.close()}

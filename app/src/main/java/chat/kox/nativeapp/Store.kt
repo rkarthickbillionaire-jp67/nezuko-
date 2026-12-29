@@ -74,7 +74,6 @@ class Store(context:Context, private val testKey:SecretKey?=null):SQLiteOpenHelp
     fun message(rid:String,m:J){
         val seq=m.getLong("seq")
         put(rid,seq.toString(),m,seq)
-        if(m.optBoolean("star"))put("stars","$rid/$seq",m)
-        else remove("stars","$rid/$seq")
+
     }
 }

@@ -90,6 +90,7 @@ fun MainActivity.sheet(title:String,items:List<Pair<String,()->Unit>>){
         val k=when{
             name.startsWith("New chat")->"MessageCirclePlus"
             name.startsWith("Join")->"LogIn"
+            name.startsWith("Save message")->"Bookmark"
             name.startsWith("Download")->"Download"
             name.startsWith("Save to")->"FileDown"
             name.startsWith("Preview")->"Eye"
@@ -128,10 +129,10 @@ fun MainActivity.homeHeader(tab:String){
         if(tab=="Chats")addView(logo(38))
         addView(label(if(tab=="Chats")"KOX Chat" else tab,24,true).pad(if(tab=="Chats")10 else 3,4).flex())
         if(tab=="Chats"){
-            addView(action("Heart","Support KOX",false,rose){support()})
+            addView(action("Menu","Explore features"){featureGuide()})
             addView(action("QrCode","Share KOX"){sharePage()})
         }
-        addView(action("Plus","Start or join a chat",true){startMenu()})
+
     })
 }
 fun MainActivity.emptyInbox(box:LinearLayout,saved:Boolean,q:String,f:String){
@@ -160,4 +161,87 @@ fun MainActivity.emptyInbox(box:LinearLayout,saved:Boolean,q:String,f:String){
         box.addView(label(if(q.isNotBlank())"No results" else if(saved)"No saved messages" else "No chats found",20,true))
         box.addView(label(if(q.isNotBlank())"Try a different search." else if(saved)"Hold a message, then tap Save message." else "Your conversations will appear here.",14,false,sub))
     }
+}
+
+/** Shared, theme-aware sheet for editing, confirmation, roles and polls. */
+class KoxForm(private val host:MainActivity){
+    private var caption=""
+    private var body:View?=null
+    private var note=""
+    private var positive="Save"
+    private var callback:(Dialog,Int)->Unit={_,_->}
+    fun setTitle(t:String)=apply{caption=t}
+    fun setView(v:View)=apply{body=v}
+    fun setMessage(t:String)=apply{note=t}
+    fun setNegativeButton(text:String,unused:Nothing?)=this
+    fun setPositiveButton(t:String,action:(Dialog,Int)->Unit)=apply{positive=t;callback=action}
+    fun setMultiChoiceItems(names:Array<String>,checked:BooleanArray,change:(Dialog?,Int,Boolean)->Unit)=apply{
+        body=host.col().apply{for((i,name) in names.withIndex()){addView(host.toggle(name,checked[i]){change(null,i,it)});host.run{gap(6)}}}
+    }
+    fun show():Dialog=with(host){
+        val dialog=Dialog(host,android.R.style.Theme_Material_Dialog_NoActionBar)
+        val container=col().pad(18,12).apply{background=glass(surface,26)}
+        container.addView(row().apply{
+            addView(label(this@KoxForm.caption,20,true).pad(4,4).flex())
+            addView(action("X","Close"){dialog.dismiss()})
+        })
+        container.gap(8)
+        val section=col()
+        if(note.isNotEmpty())section.addView(label(note,15,false,sub).pad(6,10))
+        body?.let{v->
+            if(v is ScrollView){val inner=v.getChildAt(0);v.removeAllViews();section.addView(inner)}
+            else section.addView(v)
+        }
+        val scroll=ScrollView(host).apply{addView(section,MATCH,WRAP)}
+        container.addView(scroll,LinearLayout.LayoutParams(MATCH,WRAP,1f))
+        container.gap(12)
+        container.addView(row().apply{
+            addView(button("Cancel"){dialog.dismiss()}.flex())
+            addView(Space(host),dp(10),dp(1))
+            addView(button(positive,true){dialog.dismiss();callback(dialog,1)}.flex())
+        })
+        container.gap(10)
+        dialog.setContentView(container)
+        dialog.window?.apply{
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));setGravity(Gravity.BOTTOM)
+            setDimAmount(.54f);setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        dialog.show()
+        dialog.window?.setLayout(minOf(dm.widthPixels-dp(16),dp(540)),WRAP)
+        if(prefs.optBoolean("motion",true)){
+            container.translationY=dp(28).toFloat();container.alpha=.5f
+            container.animate().translationY(0f).alpha(1f).setDuration(165).start()
+        }
+        dialog
+    }
+}
+
+fun MainActivity.featureGuide(){
+    val box=page("Explore features"){home()}
+    val input=field("Find a feature")
+    box.addView(input)
+    val results=col();box.addView(results)
+    fun render(query:String){
+        results.removeAllViews()
+        fun item(icon:String,title:String,desc:String,fn:()->Unit){
+            if((title+" "+desc).contains(query,true))entry(results,icon,title,desc,fn=fn)
+        }
+        item("Plus","New chat","Create a private room"){startRoom(false)}
+        item("LogIn","Join chat","Use a room code"){startRoom(true)}
+        item("Bookmark","Saved messages","Private password and ZIP export"){home("Saved")}
+        item("UserRound","Profile","Name, birth date, photo and bio"){profilePage()}
+        item("Users","Groups & admins","Open a chat → gear → Convert to group or manage members"){home()}
+        item("Paperclip","Attachments & polls","Tap + beside your message to send files, photos or a poll"){home()}
+        item("Reply","Message tools","Hold a message to reply, react, save, forward or edit"){home()}
+        item("History","History","Hidden chats and drafts"){home("History")}
+        item("Bell","Notifications","Choose categories and connect alerts"){alertsPage()}
+        item("Palette","Appearance","Theme, colours, wallpaper and text size"){appearance()}
+        item("Zap","Power mode","Pause background checks"){powerPage()}
+        item("ShieldCheck","Privacy & security","PIN, device lock, blocked links"){security()}
+        item("HardDrive","Files & storage","Downloads and local history"){storage()}
+        item("Database","Data controls","Profile and reset"){dataPage()}
+        item("QrCode","Share KOX","QR code and website link"){sharePage()}
+    }
+    render("");input.watch{render(it)}
 }

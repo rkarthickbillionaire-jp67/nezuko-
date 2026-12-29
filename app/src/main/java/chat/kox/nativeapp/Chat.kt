@@ -162,7 +162,7 @@ fun MainActivity.refreshChat(){
             val wrap=row().apply{gravity=if(mine)Gravity.END else Gravity.START}
             val fg=if(mine)Color.WHITE else ink
             val muted=if(mine)0xE6FFFFFF.toInt() else sub
-            val card=col().pad(12,8).apply{
+            val card=col().pad(if(m.has("file"))6 else 12,if(m.has("file"))6 else 8).apply{
                 background=glass(if(mine)accent else surface).apply{
                     val r=dp(19).toFloat();val t=dp(4).toFloat()
                     cornerRadii=if(mine)floatArrayOf(r,r,r,r,t,t,r,r) else floatArrayOf(r,r,r,r,r,r,t,t)
@@ -181,15 +181,21 @@ fun MainActivity.refreshChat(){
                 },WRAP,WRAP)
             }
             if(m.has("file")){
-                if(m.str("thumb").isNotBlank())card.addView(avatar(m.str("name"),m.str("thumb"),144).apply{
+                if(m.str("thumb").isNotBlank())card.addView(avatar(m.str("name"),m.str("thumb"),192).apply{
                     background=shape(0,12);clipToOutline=true
-                    if(this is ImageView)scaleType=ImageView.ScaleType.FIT_CENTER
+                    layoutParams=LinearLayout.LayoutParams(minOf(max,dp(256)),dp(178))
+                    if(this is ImageView)scaleType=ImageView.ScaleType.CENTER_CROP
+                    contentDescription="Preview "+m.str("name")
                 }) else card.addView(row().apply{
-                    background=shape(0x19000000,13);pad(10,8)
+                    layoutParams=LinearLayout.LayoutParams(minOf(max,dp(248)),WRAP)
+                    background=shape(0x20000000,13);pad(10,10)
+                    addView(artIcon("FileText",40,fg).apply{background=shape(0x26ffffff,12);pad(8)})
+                    addView(label(m.str("name").substringAfterLast('.', "File").uppercase().take(8),13,true,fg).pad(10,2).flex())
                     addView(artIcon(if(media.full(m))"FileCheck2" else "FileDown",26,fg))
-                    addView(label(m.str("name").substringAfterLast('.', "File").uppercase().take(8),12,true,fg).pad(9,2))
                 })
-                add(safe(m.str("name")),16,fg,true)
+                card.addView(label(safe(m.str("name")),14,true,fg).apply{
+                    maxWidth=max;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;pad(5,7)
+                })
                 if(!m.has("seq")){
                     val mid=m.str("mid")
                     card.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
@@ -198,8 +204,8 @@ fun MainActivity.refreshChat(){
                         progress=engine.progress[mid]?.substringAfterLast(' ')?.removeSuffix("%")?.toIntOrNull()?:0
                     },minOf(max,dp(218)),dp(10))
                 }
-                val state=if(media.full(m))"On device" else "Tap to download"
-                add(android.text.format.Formatter.formatFileSize(this,m.optLong("size"))+if(m.has("seq"))"  ·  $state" else "",12,muted)
+                val state=if(media.full(m))"Open or save" else "Download"
+                card.addView(label(android.text.format.Formatter.formatFileSize(this,m.optLong("size"))+if(m.has("seq"))"  ·  $state" else "",12,false,muted).pad(6,1))
             }else add(safe(m.str("text")),prefs.optInt("size",16),if(safe(m.str("text"))!=m.str("text"))rose else fg)
             val seq=m.optLong("seq")
             val poll=m.arr("poll")
@@ -270,7 +276,26 @@ fun MainActivity.messageMenu(s:J,m:J){
             if(s.optInt("rights") and 2!=0)add("Delete for everyone"){confirm("Delete message?","Remove this message from the group.","Delete"){engine.change(key,"moderate",obj("seq" to seq))}}
         }
     }
-    add(if(m.optBoolean("star"))"Unsave" else "Save message"){engine.task({db.message(key,m.put("star",!m.optBoolean("star")))}){refreshChat()}}
+    val marked=engine.saved.contains(m)
+    add(if(marked)"Remove from Saved" else "Save message"){
+        withSaved{
+            fun keep(){
+                if(m.has("file")&&!marked)toast("Saving a private copy…")
+                engine.read({runCatching{
+                    if(marked)engine.saved.remove(engine.saved.ref(m))
+                    else{
+                        engine.saved.save(s,m)
+                        db.get(key,seq.toString())?.let{db.message(key,it.put("star",true))}
+                    }
+                }.isSuccess}){ok->
+                    toast(if(!ok)"Could not save changes. Check storage and connection." else if(marked)"Removed from Saved" else "Saved on this device")
+                    if(screen=="Chat")refreshChat()
+                    engine.saved.lock()
+                }
+            }
+            if(m.has("file")&&!marked&&!media.full(m))confirm("Download to Saved?","Keep an independent copy on this device.","Download"){keep()} else keep()
+        }
+    }
     if(!m.has("file")&&m.str("text").isNotBlank())add("Forward"){
         val chats=db.list("rooms").filter{it.ready()&&it.str("rid")!=key}
         if(chats.isEmpty())toast("Create or join another chat first")
@@ -281,7 +306,7 @@ fun MainActivity.messageMenu(s:J,m:J){
     add("Copy"){copy(safe(m.str("text",m.str("name"))))}
     if(m.has("file"))add("Save attachment"){saveAttachment(s,m)}
     add("Delete for me"){
-        confirm("Delete local copy?","This removes your copy and any saved bookmark.","Delete"){
+        confirm("Delete local copy?","Saved messages will stay on this device.","Delete"){
             engine.task({engine.hideMessage(key,seq)}){refreshChat()}
         }
     }
@@ -305,7 +330,7 @@ fun MainActivity.attachments(){
     options("Add to chat",listOf("Photos or videos" to {pickFiles(true)},"Files" to {pickFiles(false)},"Poll" to {
         val q=field("Question",lim=180);val fields=(1..4).map{field("Option $it",lim=80)}
         val box=col().pad(18).apply{addView(q);fields.forEach{gap();addView(it)}}
-        android.app.AlertDialog.Builder(this).setTitle("New poll").setView(ScrollView(this).apply{addView(box)}).setPositiveButton("Send"){_,_->
+        KoxForm(this).setTitle("New poll").setView(ScrollView(this).apply{addView(box)}).setPositiveButton("Send"){_,_->
             val answers=fields.map{it.text.toString().trim()}.filter{it.isNotBlank()}.distinct()
             if(q.text.isBlank()||answers.size<2)toast("Enter a question and two choices")
             else sendText(obj("text" to q.text.toString(),"poll" to A(answers)))

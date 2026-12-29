@@ -27,6 +27,19 @@ fun MainActivity.handleResult(code:Int,result:Int,data:Intent?){
     val export=if(code==22)db.get("local","export").also{db.remove("local","export")} else null
     if(result!=Activity.RESULT_OK){fileRoom=null;pendingFile=null;return}
     if(code==70){unlockNow();return}
+    if(code==74){
+        val uri=data?.data?:return
+        val ref=exportRef;exportRef=null
+        if(uri.scheme!="content"||locked)return
+        withSaved{
+            toast("Preparing ZIP…")
+            engine.read({runCatching{
+                val out=contentResolver.openOutputStream(uri,"w")?:error("Choose another folder")
+                out.use{engine.saved.export(it,ref)}
+            }.isSuccess}){toast(if(it)"ZIP saved" else "Export failed. Check Saved and available storage.")}
+        }
+        return
+    }
     val s=fileRoom
     val uri=data?.data
     when(code){
@@ -134,7 +147,7 @@ fun MainActivity.dataPage(){
         }
     }
     item("Reset and delete my data"){
-        confirm("Delete KOX data?","This ends rooms you own for everyone, removes your server profile and your memberships, and deletes this app's local history, keys and files. Other people's local copies and exported files remain.","Get confirmation code"){
+        confirm("Delete KOX data?","This ends rooms you own for everyone, removes your server profile and your memberships, and deletes this app's Saved collection, local history, keys and files. Other people's local copies and exported files remain.","Get confirmation code"){
             engine.task({
                 val req=obj("nonce" to uuid(),"sessions" to db.sessions())
                 req to api.call("challenge",req.copyJson(),db.device()).getString("code")
