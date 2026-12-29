@@ -16,8 +16,20 @@ fun MainActivity.infoPage(){
     fun act(a:String,d:J){
         engine.change(key,a,d){if(screen=="Info"&&rid==key)infoPage()}
     }
-    fun section(t:String){box.gap(15);box.addView(label(t,15,true,"#BAB8FF".color()));box.gap(5)}
-    fun item(t:String,f:()->Unit){box.addView(button(t,false,f));box.gap(5)}
+    fun section(t:String){box.gap(15);box.addView(label(t,15,true,highlight));box.gap(5)}
+    fun item(t:String,f:()->Unit){
+        val k=when{
+            t.contains("Copy")->"Copy"
+            t.contains("Share")->"Share2"
+            t.contains("code")->"KeyRound"
+            t.contains("group")->"Users"
+            t.contains("permission")->"SlidersHorizontal"
+            t.contains("Slow")->"Clock"
+            t.contains("End")->"Trash2"
+            else->"ShieldCheck"
+        }
+        entry(box,k,t,tint=if(k=="Trash2")rose else highlight,fn=f)
+    }
     fun prefsRow(t:String,k:String,name:String){
         box.addView(toggle(t,s.optBoolean(k)){act("preferences",obj("name" to name,"enabled" to it))});box.gap(5)
     }
@@ -26,6 +38,7 @@ fun MainActivity.infoPage(){
     box.addView(avatar(s.title(),img,68))
     box.addView(label(s.title(),22,true))
     if(group.str("bio").isNotBlank())box.addView(label(group.str("bio"),15,false,sub))
+    entry(box,"Files","Shared files","Find media and documents"){searchMessages(s,true)}
     if(!s.ready()){
         box.addView(label("Room status · "+s.str("state")))
         if(s.str("state")=="pending")item("Cancel join request"){engine.change(key,"cancel"){home()}}
@@ -68,7 +81,7 @@ fun MainActivity.infoPage(){
                         val data=obj("name" to name.text.toString().trim(),"bio" to bio.text.toString().trim(),"photo" to pic)
                         act(if(grouped)"editGroup" else "convert",obj("group" to Keys.seal(s.str("raw").un64(),"group:"+key,data)))
                     }
-                }.show()
+                }.show().protectDialog()
         }
     }
     fun policy(person:J?=null){
@@ -85,7 +98,7 @@ fun MainActivity.infoPage(){
                 val body=obj("mask" to mask,"slow" to s.optInt("slow"))
                 if(person!=null)body.put("member",person.str("id"))
                 act("policy",body)
-            }.show()
+            }.show().protectDialog()
     }
     if(grouped&&can(4)){
         section("Group permissions")
@@ -114,7 +127,7 @@ fun MainActivity.infoPage(){
                     .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
                         val selected=values.indices.sumOf{if(values[it])1 shl it else 0}
                         act("role",obj("member" to who,"rights" to selected))
-                    }.show()
+                    }.show().protectDialog()
             })
             if(can(4)&&(owner||level==0))actions.add("Member permissions" to {policy(person)})
             if(can(1)&&(owner||level==0))actions.add("Remove member" to {
@@ -124,7 +137,7 @@ fun MainActivity.infoPage(){
         box.addView(row().pad(10,8).apply{
             addView(avatar(name,s.sub("photos").str(who),44))
             addView(col().pad(7,0).apply{addView(label(name,16,true));addView(label("$role · $status",13,false,sub))}.flex())
-            if(actions.isNotEmpty())addView(button("•••"){options(name,actions)}.apply{contentDescription="Manage $name"})
+            if(actions.isNotEmpty())addView(action("EllipsisVertical","Manage $name"){options(name,actions)})
         })
     }
     if(owner){

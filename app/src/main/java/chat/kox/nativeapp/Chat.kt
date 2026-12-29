@@ -10,19 +10,32 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 
 fun MainActivity.room(s:J){
+    if(locked)return
     clear("Chat");session=s;count=60;latest="";engine.focus=rid
-    val bar=row().pad(12,8)
-    bar.addView(button("‹"){home()}.apply{contentDescription="Back to chats";textSize=22f})
+    manager.cancel(rid,261)
+    val bar=row().pad(6,8).apply{background=shape(surface,0)}
+    val peer=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")}?.str("id")?:""
+    chatQuery=""
+    bar.addView(action("ArrowLeft","Back to chats"){home(previousTab)})
+    bar.addView(avatar(s.title(),if(s.has("group"))s.sub("group").str("photo") else s.sub("photos").str(peer),42).apply{setOnClickListener{infoPage()}})
     val titles=col().pad(8,0)
     titles.addView(label(s.title(),18,true).apply{maxLines=1})
     caption=label("Connecting…",12,false,sub);titles.addView(caption)
     titles.setOnClickListener{infoPage()}
-    bar.addView(titles.flex());bar.addView(button("•••"){infoPage()}.apply{contentDescription="Chat settings"})
+    bar.addView(titles.flex())
+    bar.addView(action("Search","Search messages"){searchMessages(s)})
+    bar.addView(action("Settings","Chat settings"){infoPage()})
     root.addView(bar)
     requests=col().pad(12,0);root.addView(requests)
     val lines=col().pad(12,10)
     timeline=lines
     val scroll=ScrollView(this).apply{isFillViewport=true;addView(lines,MATCH,WRAP)}
+    if(prefs.optBoolean("wallpaper",true)){
+        val paper=android.graphics.drawable.BitmapDrawable(resources,BitmapFactory.decodeResource(resources,R.drawable.paper))
+        paper.setTileModeXY(Shader.TileMode.REPEAT,Shader.TileMode.REPEAT)
+        paper.alpha=if(light)195 else 145
+        scroll.background=paper
+    }
     log=scroll;root.fill(scroll)
     notice=label("",12,false,sub).pad(14,1)
     root.addView(notice)
@@ -30,10 +43,11 @@ fun MainActivity.room(s:J){
     root.addView(quoted)
     val field=field("Message",drafts[rid]?:"",6500)
     editor=field
+    field.setSelection(field.length())
     field.isSingleLine=false;field.maxLines=4;field.minLines=1
     field.inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     field.watch{t->
-        engine.typing=if(t.isBlank())0 else now()
+        engine.typing=if(t.isBlank()||!prefs.optBoolean("typing",true))0 else now()
         if(t=="@"||t.endsWith(" @")){
             val options=session.sub("names").keys().asSequence().filter{it!=session.str("id")}.map{who->
                 val name=session.nameOf(who)
@@ -42,12 +56,13 @@ fun MainActivity.room(s:J){
             if(options.isNotEmpty())options("Mention a member",options)
         }
     }
-    val compose=row().pad(9,10)
-    compose.addView(button("+"){attachments()}.apply{contentDescription="Add attachment";textSize=19f})
+    val compose=row().pad(8,10).apply{setBackgroundColor(if(light)0xDFF1F2FA.toInt() else 0xCF10142B.toInt())}
+    compose.addView(action("Plus","Add attachment",false,highlight){attachments()}.apply{background=glass(surface,25)})
     compose.addView(field,LinearLayout.LayoutParams(0,WRAP,1f).apply{setMargins(dp(6),0,dp(6),0)})
-    compose.addView(button("➤",true){
+    compose.addView(action("SendHorizontal","Send",true){
         val text=field.text.toString().trim()
         if(text.isNotEmpty()){
+            if(session.has("group")&&!session.optBoolean("host")&&session.optInt("policy") and (1 or api.flags(text))!=0)return@action toast("This message type is disabled by the group admin")
             val names=session.sub("names")
             val mentions=A()
             for(who in names.keys()){
@@ -57,7 +72,7 @@ fun MainActivity.room(s:J){
             val d=obj("text" to text,"mentions" to mentions).apply{reply?.let{put("reply",it)}}
             sendText(d);field.setText("");reply=null;quoted?.visibility=View.GONE
         }
-    }.apply{contentDescription="Send"})
+    })
     root.addView(compose)
     compose.visibility=if(s.ready())View.VISIBLE else View.GONE
     refreshChat()
@@ -66,7 +81,9 @@ fun MainActivity.sendText(d:J){
     val s=session
     if(!s.ready())return
     d.put("mid",uuid())
-    timeline?.addView(label(d.str("text")+"   ◷",16).apply{gravity=Gravity.END;pad(10,10)})
+    timeline?.addView(label(d.str("text"),prefs.optInt("size",16),false,Color.WHITE).apply{
+        gravity=Gravity.END;pad(14,9);background=glass(accent);maxWidth=(dm.widthPixels*.75f).toInt()
+    },LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.END})
     log?.post{log?.fullScroll(View.FOCUS_DOWN)}
     engine.task({engine.enqueue(s,d)})
 }
@@ -74,15 +91,17 @@ fun MainActivity.refreshChat(){
     val target=timeline?:return
     val key=rid
     val n=count
-    engine.task({
+    val wanted=jump
+    engine.read({
         val s=db.get("rooms",key)
-        val messages=db.list(key,n).asReversed()
+        val messages=db.list(key,n).asReversed().toMutableList()
+        if(wanted>0&&messages.none{it.optLong("seq")==wanted})db.get(key,wanted.toString())?.let{messages.add(0,it)}
         val jobs=db.list("out").asReversed().filter{it.str("rid")==key}
         Triple(s,messages,jobs)
     }){(room,lines,jobs)->
-        if(target!==timeline)return@task
-        if(room==null){home();return@task}
-        if(room.ready()!=session.ready()||room.title()!=session.title()){room(room);return@task}
+        if(target!==timeline)return@read
+        if(room==null){home();return@read}
+        if(room.ready()!=session.ready()||room.title()!=session.title()||room.sub("photos").toString()!=session.sub("photos").toString()||room.sub("group").str("photo")!=session.sub("group").str("photo")){room(room);return@read}
         session=room
         val others=room.arr("people").rows().filter{it.str("id")!=room.str("id")}
         val typing=others.firstOrNull{it.optBoolean("typing")}
@@ -96,10 +115,16 @@ fun MainActivity.refreshChat(){
             others.isEmpty()->"Waiting for others"
             else->"Offline"
         }
+        caption?.setTextColor(if(typing!=null||online>0)highlight else sub)
         val frame=requests!!
         frame.removeAllViews()
         if(room.optBoolean("host")&&room.str("code").isNotBlank()&&others.isEmpty()){
-            frame.addView(button("Share room code   "+room.str("code")){share(room.str("code"))},MATCH,WRAP)
+            frame.addView(row().apply{
+                pad(12,4);background=glass(surface)
+                addView(label("Room code  "+room.str("code"),15,true,highlight).flex())
+                addView(action("Copy","Copy room code"){copy(room.str("code"))})
+                addView(action("Share2","Share room code"){share("Join my KOX Chat with code "+room.str("code"))})
+            },MATCH,WRAP)
         }
         val waiting=room.arr("pending").rows()
         if(waiting.isNotEmpty())frame.addView(button("Review ${waiting.size} join request(s)",true){review(waiting.first())},MATCH,WRAP)
@@ -118,31 +143,60 @@ fun MainActivity.refreshChat(){
         }
         if(lines.size==count)target.addView(button("Earlier messages"){count+=60;refreshChat()},MATCH,WRAP)
         target.addView(label("End-to-end encrypted",12,false,sub).apply{gravity=Gravity.CENTER},MATCH,WRAP)
+        if(lines.isEmpty()&&jobs.isEmpty()&&room.ready()){
+            target.gap(34)
+            target.addView(label(if(others.isEmpty())"Invite someone with your room code" else "Say hello to start the conversation",14,true,sub).apply{gravity=Gravity.CENTER},MATCH,WRAP)
+        }
+        var day=""
+        var selected:View?=null
         val bySeq=lines.associateBy{it.optLong("seq")}
         for(m in lines+jobs){
             val mine=m.str("sender")==room.str("id")
-            val wrap=row().apply{gravity=if(mine)Gravity.END else Gravity.START}
-            val card=col().pad(12,8).apply{background=shape(if(mine)"#4C4099".color() else surface,17)}
-            val max=(dm.widthPixels*0.71).toInt()
-            fun add(t:String,size:Int=15,color:Int=ink,bold:Boolean=false){
-                card.addView(label(t,size,bold,color).apply{maxWidth=max})
+            val date=runCatching{Instant.parse(m.str("sent")).atZone(ZoneId.systemDefault()).toLocalDate()}.getOrNull()
+            val title=if(date==null||date==LocalDate.now())"Today" else date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+            if(title!=day){
+                day=title
+                target.addView(label(day,12,true,sub).apply{background=shape(surface,16);pad(13,6)},LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.CENTER_HORIZONTAL;setMargins(0,dp(9),0,dp(12))})
             }
-            if(!mine)add(room.nameOf(m.str("sender")),12,"#BCB3FF".color(),true)
-            if(m.has("reply"))add("↪  "+safe(bySeq[m.sub("reply").optLong("seq")]?.preview()?:"Earlier message"),13,sub)
+            val wrap=row().apply{gravity=if(mine)Gravity.END else Gravity.START}
+            val fg=if(mine)Color.WHITE else ink
+            val muted=if(mine)0xE6FFFFFF.toInt() else sub
+            val card=col().pad(12,8).apply{
+                background=glass(if(mine)accent else surface).apply{
+                    val r=dp(19).toFloat();val t=dp(4).toFloat()
+                    cornerRadii=if(mine)floatArrayOf(r,r,r,r,t,t,r,r) else floatArrayOf(r,r,r,r,r,r,t,t)
+                }
+            }
+            val max=(dm.widthPixels*0.71).toInt()
+            fun add(t:String,size:Int=15,color:Int=fg,bold:Boolean=false){
+                card.addView(label(t,size,bold,color).apply{maxWidth=max;pad(2,2)},WRAP,WRAP)
+            }
+            if(!mine&&room.has("group"))add(room.nameOf(m.str("sender")),13,highlight,true)
+            if(m.has("reply")){
+                val ref=m.sub("reply").optLong("seq")
+                card.addView(label(safe(bySeq[ref]?.preview()?:"Earlier message"),13,true,muted).apply{
+                    maxWidth=max;maxLines=2;background=shape(0x21000000,9);pad(10,6)
+                    setOnClickListener{jump=ref;refreshChat()}
+                },WRAP,WRAP)
+            }
             if(m.has("file")){
-                if(m.str("thumb").isNotBlank())card.addView(avatar(m.str("name"),m.str("thumb"),88))
-                add("▤  "+safe(m.str("name")),16,ink,true)
+                if(m.str("thumb").isNotBlank())card.addView(avatar(m.str("name"),m.str("thumb"),144).apply{
+                    background=shape(0,12);clipToOutline=true
+                    if(this is ImageView)scaleType=ImageView.ScaleType.FIT_CENTER
+                }) else card.addView(artIcon("FileText",30,muted))
+                add(safe(m.str("name")),16,fg,true)
                 val state=if(media.full(m))"Save or open" else "Download"
-                add("${m.optLong("size")/1024} KB  ·  $state",12,sub)
-            }else add(safe(m.str("text")),16,if(safe(m.str("text"))!=m.str("text"))rose else ink)
+                add(android.text.format.Formatter.formatFileSize(this,m.optLong("size"))+if(m.has("seq"))"  ·  $state" else "",12,muted)
+            }else add(safe(m.str("text")),prefs.optInt("size",16),if(safe(m.str("text"))!=m.str("text"))rose else fg)
             val seq=m.optLong("seq")
             val poll=m.arr("poll")
+            if(wanted>0&&seq==wanted)selected=wrap
             if(seq>0&&poll.length() in 2..8)for(i in 0 until poll.length()){
                 val votes=m.sub("votes")
                 val total=votes.keys().asSequence().count{votes.optInt(it,-1)==i}
                 card.addView(button(safe(poll.optString(i))+" · $total"){
                     engine.task({api.react(room,seq,"vote",i);db.get("rooms",key)?.let{engine.sync(it)}})
-                }.apply{maxWidth=max})
+                }.apply{maxWidth=max;minWidth=minOf(max,dp(184))},WRAP,WRAP)
             }
             val acts=m.sub("reactions")
             if(acts.length()>0)add(acts.keys().asSequence().map{acts.str(it).take(6)}.joinToString(" "),14)
@@ -153,17 +207,24 @@ fun MainActivity.refreshChat(){
                 seq==0L->engine.progress[m.str("mid")]?:"Queued"
                 else->(if(m.optBoolean("star"))"★  " else "")+(if(m.optLong("version")>0)"edited · " else "")+time+if(mine)if(read)"  ✓✓" else "  ✓" else ""
             }
-            add(stamp,11,if(m.has("failed"))rose else "#D0CFE6".color())
+            card.addView(label(stamp,11,false,if(m.has("failed"))rose else muted).apply{pad(2,1)},LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.END})
             if(seq==0L)card.getChildAt(card.childCount-1).tag=m.str("mid")
             card.setOnClickListener{
                 if(seq==0L)queueOptions(m)
-                else if(m.has("file"))saveAttachment(room,m)
+                else if(m.has("file"))viewAttachment(room,m)
                 else if(!links(m.str("text")))messageMenu(room,m)
             }
             card.setOnLongClickListener{if(seq==0L)queueOptions(m) else messageMenu(room,m);true}
-            wrap.addView(card);target.addView(wrap,MATCH,WRAP);target.gap(6)
+            wrap.addView(card,WRAP,WRAP);target.addView(wrap,MATCH,WRAP);target.gap(6)
         }
-        log?.post{if(target===timeline)log?.scrollTo(0,if(fresh&&bottom)target.height else oldY)}
+        log?.post{
+            if(target===timeline){
+                val v=selected
+                if(v!=null&&jump==wanted){
+                    jump=0;log?.scrollTo(0,maxOf(0,v.top-dp(56)));v.alpha=.45f;v.animate().alpha(1f).setDuration(750).start()
+                }else log?.scrollTo(0,if(fresh&&bottom)target.height else oldY)
+            }
+        }
     }
 }
 fun MainActivity.queueOptions(m:J){
@@ -190,8 +251,20 @@ fun MainActivity.messageMenu(s:J,m:J){
         }
     }
     add(if(m.optBoolean("star"))"Unsave" else "Save message"){engine.task({db.message(key,m.put("star",!m.optBoolean("star")))}){refreshChat()}}
+    if(!m.has("file")&&m.str("text").isNotBlank())add("Forward"){
+        val chats=db.list("rooms").filter{it.ready()&&it.str("rid")!=key}
+        if(chats.isEmpty())toast("Create or join another chat first")
+        else options("Forward to",chats.map{other->other.title() to {
+            engine.task({engine.enqueue(other,obj("text" to safe(m.str("text"))))}){toast("Queued")}
+        }})
+    }
     add("Copy"){copy(safe(m.str("text",m.str("name"))))}
     if(m.has("file"))add("Save attachment"){saveAttachment(s,m)}
+    add("Delete for me"){
+        confirm("Delete local copy?","This removes your copy and any saved bookmark.","Delete"){
+            engine.task({engine.hideMessage(key,seq)}){refreshChat()}
+        }
+    }
     if(own)add("Message info"){engine.task({api.call("info",obj("seq" to seq),s)}){v->
         val readers=v.arr("readers").rows().joinToString("\n"){s.nameOf(it.str("id"))+" · "+it.str("read_at",if(it.optBoolean("seen"))"Read" else "No read time")}
         confirm("Message info","Sent "+m.str("sent")+"\n"+readers,"OK"){}
@@ -216,7 +289,7 @@ fun MainActivity.attachments(){
             val answers=fields.map{it.text.toString().trim()}.filter{it.isNotBlank()}.distinct()
             if(q.text.isBlank()||answers.size<2)toast("Enter a question and two choices")
             else sendText(obj("text" to q.text.toString(),"poll" to A(answers)))
-        }.setNegativeButton("Cancel",null).show()
+        }.setNegativeButton("Cancel",null).show().protectDialog()
     }))
 }
 fun MainActivity.pickFiles(photos:Boolean){
@@ -257,4 +330,62 @@ fun MainActivity.links(text:String):Boolean{
     }
     if(list.size==1)show(list.first())else options("Choose an item",list.map{v->safe(v) to {show(v)}})
     return true
+}
+
+fun MainActivity.searchMessages(s:J,filesOnly:Boolean=false){
+    val key=s.str("rid")
+    clear("Search messages");backAction={room(db.get("rooms",key)?:s)}
+    head(if(filesOnly)"Shared files" else "Search messages")
+    val q=field("Search text and file names")
+    root.addView(col().pad(15,5).apply{addView(q)})
+    val box=content()
+    fun find(t:String){
+        val ticket=++changed
+        engine.read({db.list(key,Int.MAX_VALUE).filter{(!filesOnly||it.has("file"))&&safe(it.str("text")+" "+it.str("name")).contains(t,true)}.take(100)}){matches->
+            if(ticket!=changed)return@read
+            box.removeAllViews()
+            if(matches.isEmpty())hint(box,"No matching messages on this device.")
+            for(m in matches)entry(box,if(m.has("file"))"FileText" else "MessageCircle",safe(m.preview()),s.nameOf(m.str("sender"))){
+                jump=m.optLong("seq");room(db.get("rooms",key)?:s)
+            }
+        }
+    }
+    q.watch{find(it)};find("")
+}
+
+fun MainActivity.viewAttachment(s:J,m:J){
+    val ext=m.str("name").substringAfterLast('.').lowercase()
+    val canView=ext in listOf("jpg","jpeg","png","webp","gif","bmp","txt","csv","log","md","json")&&m.optLong("size") in 1..12_582_912
+    if(!canView)return saveAttachment(s,m)
+    options(m.str("name"),listOf(
+        (if(media.full(m))"Preview" else "Download and preview") to {
+            if(media.full(m))openPreview(s,m) else engine.download(s,m,preview=true)
+        },
+        "Save or open in another app" to {saveAttachment(s,m)}
+    ))
+}
+fun MainActivity.openPreview(s:J,m:J){
+    val name=m.str("name")
+    engine.read({
+        val data=media.preview(s,m)
+        if(category(name) in listOf(16,128)){
+            val o=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+            BitmapFactory.decodeByteArray(data,0,data.size,o)
+            require(o.outWidth>0&&o.outHeight>0)
+            o.inJustDecodeBounds=false;o.inSampleSize=1
+            while(maxOf(o.outHeight,o.outWidth)/o.inSampleSize>1500)o.inSampleSize*=2
+            BitmapFactory.decodeByteArray(data,0,data.size,o) to ""
+        }else null to String(data,0,minOf(64000,data.size),Charsets.UTF_8)
+    }){(bitmap,text)->
+        if(screen!="Chat"||s.str("rid")!=rid)return@read
+        clear("Preview");backAction={room(db.get("rooms",s.str("rid"))?:s)}
+        head("Preview")
+        val box=content()
+        box.addView(label(name,17,true))
+        if(bitmap!=null)box.addView(ImageView(this).apply{
+            setImageBitmap(bitmap);adjustViewBounds=true;contentDescription=name
+        },MATCH,WRAP)
+        else box.addView(label(text.ifBlank{"Preview unavailable"},15).apply{setTextIsSelectable(true)})
+        box.gap();box.addView(button("Save or open with…",true){saveAttachment(s,m)})
+    }
 }

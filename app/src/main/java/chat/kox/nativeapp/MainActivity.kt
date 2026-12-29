@@ -23,12 +23,24 @@ const val MATCH=-1
 const val WRAP=-2
 fun Context.dp(n:Int)=(n*resources.displayMetrics.density).toInt()
 fun String.color()=Color.parseColor(this)
-val ink="#F5F5FF".color()
-val sub="#AFB5CF".color()
-val surface="#1B2038".color()
-val rose="#FF889D".color()
+var ink="#F5F5FF".color()
+var sub="#AFB5CF".color()
+var surface="#1B2038".color()
+var rose="#FF889D".color()
 
 class MainActivity:Activity(){
+    val art by lazy{Artwork(this)}
+    var light=false
+    var highlight=ink
+    var activeSheet:Dialog?=null
+    var screenDialog:Dialog?=null
+    var opening=""
+    var previousTab="Chats"
+    var backAction:(()->Unit)?=null
+    var lastLeave=0L
+    var jump=0L
+    var chatQuery=""
+    var asking=false
     lateinit var engine:Engine
     val db get()=engine.db
     val api get()=engine.api
@@ -60,6 +72,15 @@ class MainActivity:Activity(){
     var auth=false
     var changed=0
     val drafts=mutableMapOf<String,String>()
+    fun rememberDraft(){
+        val key=rid
+        val input=editor?:return
+        if(key.isBlank())return
+        val value=input.text.toString()
+        if(drafts[key].orEmpty()==value)return
+        if(value.isBlank()){drafts.remove(key);db.remove("drafts",key)}
+        else{drafts[key]=value;db.put("drafts",key,obj("rid" to key,"text" to value))}
+    }
     val rid get()=session.str("rid")
     val dm get()=resources.displayMetrics
     override fun onCreate(state:Bundle?){
@@ -73,26 +94,51 @@ class MainActivity:Activity(){
             v.setPadding(bars.left,bars.top,bars.right,bars.bottom);wi
         }
         setContentView(root)
-        engine=Engine(applicationContext)
+        engine=shared
         engine.event={key,data->if(!isDestroyed)event(key,data)}
         prefs=db.get("local","prefs")?:J()
         profile=db.get("local","profile")?:J()
-        accent=prefs.optInt("accent",accent)
-        engine.start()
-        if(prefs.optBoolean("lock"))lock() else home()
+        db.list("drafts").forEach{drafts[it.str("rid")]=it.str("text")}
+        applyLook();screenProtection()
+        setupAlerts(prefs.optBoolean("notify"))
+        if(prefs.protected())lock() else home()
+        goToAlert(intent)
     }
-    override fun onResume(){super.onResume();if(::engine.isInitialized)engine.enabled=!locked}
-    override fun onPause(){engine.enabled=false;super.onPause()}
+    override fun onNewIntent(value:Intent){super.onNewIntent(value);setIntent(value);goToAlert(value)}
+    override fun onResume(){
+        super.onResume()
+        if(!::engine.isInitialized)return
+        if(!locked&&lastLeave!=0L&&prefs.protected()&&!auth&&SystemClock.elapsedRealtime()-lastLeave>=prefs.optInt("delay")*1000L)lock()
+        lastLeave=0
+        engine.visible=true;engine.enabled=!locked
+        if(screen=="Chat"){engine.focus=rid;refreshChat();manager.cancel(rid,261)}
+        else if(listBox!=null)refreshList()
+        if(!locked)engine.ping()
+        if(screen=="Notifications"&&!asking)alertsPage()
+    }
+    override fun onPause(){rememberDraft();engine.enabled=false;engine.visible=false;engine.typing=0;super.onPause()}
     override fun onStop(){
-        if(prefs.optBoolean("lock")&&!locked&&!auth&&!isFinishing)lock()
+        if(prefs.protected()&&!locked&&!auth&&!isFinishing){
+            lastLeave=SystemClock.elapsedRealtime()
+            if(prefs.optInt("delay")==0)lock()
+        }
         super.onStop()
     }
+    override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
+        super.onRequestPermissionsResult(code,permissions,results)
+        if(code==12){
+            prefs.put("notify",allowed());savePrefs();setupAlerts(allowed())
+            if(!allowed())toast("Notifications are disabled in Android settings")
+            if(screen=="Notifications")alertsPage()
+        }
+    }
     override fun onActivityResult(code:Int,result:Int,data:Intent?){super.onActivityResult(code,result,data);handleResult(code,result,data)}
-    override fun onDestroy(){engine.close();super.onDestroy()}
+    override fun onDestroy(){screenDialog?.dismiss();activeSheet?.dismiss();engine.event=null;super.onDestroy()}
     override fun onBackPressed(){
         when{
             locked->finish()
-            screen=="Chat"->home()
+            backAction!=null->backAction?.invoke()
+            screen=="Chat"->home(previousTab)
             screen=="Info"->room(session)
             screen=="Profile"->settingsPage()
             screen!="Chats"->home()
@@ -100,20 +146,16 @@ class MainActivity:Activity(){
         }
     }
     fun lock(){
-        locked=true;busy=false;engine.enabled=false;clear("Locked")
+        locked=true;screenProtection();busy=false;engine.enabled=false;clear("Locked")
         root.gravity=Gravity.CENTER
-        root.addView(logo(78));root.addView(label("KOX Chat is locked",23,true))
-        root.addView(button("Unlock",true){
-            val intent=getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Unlock KOX Chat",null)
-            if(intent!=null){auth=true;startActivityForResult(intent,70)}else toast("Set a device screen lock first")
-        })
+        root.addView(logo(78));root.addView(label("KOX Chat is locked",23,true).apply{gravity=Gravity.CENTER});root.gap(15)
+        unlockControls()
     }
     fun event(key:String,data:String){
         if(locked)return
         when(key){
             "error"->{busy=false;toast(data)}
-            "notice"->{val n=J(data);notify(n.str("title"),n.str("text"),n.str("rid"))}
-            "request"->if(rid!=data||screen!="Chat")notify("Chat request","Someone is waiting for approval",data)
+            "preview"->if(screen=="Chat")J(data).takeIf{it.str("rid")==rid}?.let{openPreview(session,it)}
             "file"->{
                 val uri=Uri.parse(data)
                 options("File saved",listOf("Open with…" to {launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri,contentResolver.getType(uri)?:"*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))},"Done" to {}))
@@ -130,13 +172,6 @@ class MainActivity:Activity(){
             }
         }
     }
-    fun notify(title:String,text:String,id:String){
-        if(!prefs.optBoolean("notify"))return
-        val n=getSystemService(NotificationManager::class.java)
-        n.createNotificationChannel(NotificationChannel("chat","Chats",NotificationManager.IMPORTANCE_DEFAULT))
-        val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE)
-        runCatching{n.notify(id.hashCode(),Notification.Builder(this,"chat").setSmallIcon(R.drawable.mark).setContentTitle(title).setContentText(text).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build())}
-    }
     fun toast(msg:String){Toast.makeText(this,msg.take(230),Toast.LENGTH_SHORT).show()}
     fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
     fun row()=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -148,17 +183,17 @@ class MainActivity:Activity(){
     fun LinearLayout.gap(h:Int=10){addView(Space(this@MainActivity),MATCH,dp(h))}
     fun LinearLayout.fill(v:View){addView(v,LinearLayout.LayoutParams(MATCH,0,1f))}
     fun label(t:String,size:Int=15,bold:Boolean=false,color:Int=ink)=TextView(this).apply{
-        text=t;textSize=size.toFloat();setTextColor(color);if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        text=t;textSize=size.toFloat();setTextColor(color);typeface=if(bold)art.bold else art.regular;letterSpacing=if(size>18)-.026f else 0f
         includeFontPadding=false;setLineSpacing(dp(2).toFloat(),1f);pad(4,5)
     }
     fun button(t:String,primary:Boolean=false,action:()->Unit)=label(t,15,true).apply{
-        gravity=Gravity.CENTER;pad(14,11);minHeight=dp(48)
-        background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x36FFFFFF),shape(if(primary)accent else surface,17,true),null)
+        gravity=Gravity.CENTER;pad(13,11);minHeight=dp(50);if(primary)setTextColor(Color.WHITE)
+        background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x36FFFFFF),glass(if(primary)accent else surface,16),null)
         isFocusable=true;setOnClickListener{action()}
     }
     fun field(h:String,v:String="",lim:Int=120)=EditText(this).apply{
-        hint=h;setText(v);setTextColor(ink);setHintTextColor(sub);textSize=16f;isSingleLine=true
-        filters=arrayOf(InputFilter.LengthFilter(lim));background=shape(surface,17,true);minHeight=dp(52);pad(15,11)
+        hint=h;typeface=art.regular;setText(v);setTextColor(ink);setHintTextColor(sub);textSize=16f;isSingleLine=true
+        filters=arrayOf(InputFilter.LengthFilter(lim));background=glass(surface,16);minHeight=dp(52);pad(15,11)
     }
     fun TextView.watch(fn:(String)->Unit){
         addTextChangedListener(object:TextWatcher {
@@ -167,7 +202,7 @@ class MainActivity:Activity(){
             override fun afterTextChanged(s:Editable?){}
         })
     }
-    fun logo(n:Int)=ImageView(this).apply{setImageResource(R.drawable.mark);layoutParams=LinearLayout.LayoutParams(dp(n),dp(n))}
+    fun logo(n:Int)=ImageView(this).apply{setImageResource(R.drawable.brand);background=shape(surface,14);clipToOutline=true;scaleX=1.08f;scaleY=1.08f;layoutParams=LinearLayout.LayoutParams(dp(n),dp(n))}
     fun avatar(name:String,photo:String="",n:Int=48):View{
         val image=photo.takeIf{it.startsWith("data:image/")&&it.length<150000}?.let{runCatching{
             val b=it.substringAfter(',').un64()
@@ -176,40 +211,44 @@ class MainActivity:Activity(){
             if(opts.outWidth in 1..900&&opts.outHeight in 1..900)BitmapFactory.decodeByteArray(b,0,b.size) else null
         }.getOrNull()}
         val view=if(image!=null) ImageView(this).apply{setImageBitmap(image);scaleType=ImageView.ScaleType.CENTER_CROP;background=shape(accent,60);clipToOutline=true}
-        else label(name.firstOrNull()?.uppercase()?:"K",20,true).apply{
+        else label(name.firstOrNull()?.uppercase()?:"K",20,true,Color.WHITE).apply{
             gravity=Gravity.CENTER;background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(accent,"#BF5CA1".color())).apply{shape=GradientDrawable.OVAL}
         }
         view.layoutParams=LinearLayout.LayoutParams(dp(n),dp(n))
         return view
     }
     fun clear(dest:String){
-        if(editor!=null&&rid.isNotBlank())drafts[rid]=editor!!.text.toString()
+        rememberDraft()
         currentFocus?.let{getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
+        activeSheet?.dismiss();screenDialog?.dismiss();screenDialog=null;backAction=null
+        if(dest in listOf("Saved","History","Chats"))previousTab=dest
+        val animate=screen!=dest
         screen=dest;changed++;engine.focus="";engine.typing=0L
         root.removeAllViews();root.gravity=Gravity.TOP
+        if(animate&&prefs.optBoolean("motion",true)){root.animate().cancel();root.alpha=.72f;root.animate().alpha(1f).setDuration(155).start()}
         listBox=null;editor=null;timeline=null;log=null;notice=null;caption=null;requests=null;quoted=null;reply=null
     }
     fun head(title:String,back:Boolean=true,extra:View?=null){
         root.addView(row().apply{
             pad(16,10)
-            addView(if(back)button("‹"){onBackPressed()}.apply{textSize=23f;contentDescription="Back"} else logo(44))
+            addView(if(back)action("ArrowLeft","Back"){onBackPressed()} else logo(39))
             addView(label(title,23,true).pad(12,5).flex())
             extra?.let{addView(it)}
         })
     }
     fun content():LinearLayout{
-        val box=col().pad(18,10)
+        val box=col().pad(maxOf(18,(resources.configuration.screenWidthDp-600)/2),9)
         root.fill(ScrollView(this).apply{addView(box,MATCH,WRAP);isFillViewport=true})
         return box
     }
     fun tabs(){
-        val nav=row().pad(6,7).apply{setBackgroundColor("#121528".color())}
+        val nav=row().pad(6,7).apply{background=shape(if(light)Color.WHITE else "#12162C".color(),0,true)}
         listOf("Chats","Saved","History","Settings").forEachIndexed{i,t->
             val tab=col().apply{
-                gravity=Gravity.CENTER;pad(1,6);background=shape(if(t==screen)0x374F56F7 else 0,16)
-                val color=if(t==screen)"#C5BFFF".color() else sub
-                addView(TabIcon(this@MainActivity,i,color),dp(24),dp(24))
-                addView(label(t,12,true,color).pad(0,3))
+                gravity=Gravity.CENTER;pad(1,6);background=shape(if(t==screen)(accent and 0xffffff) or 0x2F000000 else 0,16)
+                val color=if(t==screen)highlight else sub
+                addView(artIcon(listOf("MessagesSquare","Bookmark","History","Settings")[i],23,color))
+                addView(label(t,12,true,color).pad(0,3).apply{gravity=Gravity.CENTER})
                 isFocusable=true;isSelected=t==screen
                 setOnClickListener{if(t=="Settings")settingsPage() else home(t)}
             }
@@ -218,32 +257,37 @@ class MainActivity:Activity(){
         root.addView(nav)
     }
     fun options(title:String,items:List<Pair<String,()->Unit>>){
-        if(isFinishing||isDestroyed)return
-        AlertDialog.Builder(this).setTitle(title).setItems(items.map{it.first}.toTypedArray()){_,i->items[i].second()}.setNegativeButton("Close",null).show()
+        sheet(title,items)
     }
     fun confirm(title:String,desc:String,ok:String,fn:()->Unit){
-        AlertDialog.Builder(this).setTitle(title).setMessage(desc).setNegativeButton("Cancel",null).setPositiveButton(ok){_,_->fn()}.show()
+        if(locked)return
+        AlertDialog.Builder(this).setTitle(title).setMessage(desc).setNegativeButton("Cancel",null).setPositiveButton(ok){_,_->fn()}.show().protectDialog()
     }
     fun prompt(title:String,initial:String="",hint:String="",max:Int=512,fn:(String)->Unit){
         val input=field(hint,initial,max)
-        AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancel",null).setPositiveButton("Continue"){_,_->fn(input.text.toString().trim())}.show()
+        AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancel",null).setPositiveButton("Continue"){_,_->fn(input.text.toString().trim())}.show().protectDialog()
     }
     fun copy(v:String){getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("KOX",v));toast("Copied")}
     fun launch(i:Intent){runCatching{startActivity(i)}.onFailure{toast("No compatible app found")}}
     fun share(v:String)=launch(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,v),"Share"))
     fun home(tab:String="Chats"){
-        clear(tab);query="";filter="All"
-        head(if(tab=="Chats")"KOX Chat" else tab,false,button("+",true){startMenu()}.apply{contentDescription="Start or join a chat";textSize=21f})
-        val search=field(if(tab=="Saved")"Search saved messages" else "Search chats or room codes")
+        if(locked)return
+        clear(tab);query="";filter=if(tab=="History")"Recent" else "All"
+        homeHeader(tab)
+        val search=field(if(tab=="Saved")"Search saved messages" else "Search chats or room codes").apply{
+            setCompoundDrawables(symbol("Search",19,sub),null,null,null);compoundDrawablePadding=dp(10);textSize=15f
+            minHeight=dp(47);pad(14,9);background=glass(surface,17)
+        }
         root.addView(col().pad(16,6).apply{addView(search)})
         search.watch{query=it;refreshList()}
-        if(tab=="Chats"){
+        if(tab=="Chats"||tab=="History"){
             val filters=row().pad(16,6)
             fun paint(){
                 filters.removeAllViews()
-                for(t in listOf("All","Unread","Direct","Groups")){
+                for(t in if(tab=="History")listOf("Recent","Drafts","Hidden") else listOf("All","Unread","Direct","Groups")){
                     filters.addView(button(t,t==filter){filter=t;paint();refreshList()}.apply{
-                        textSize=13f;minHeight=dp(39);pad(6,8)
+                        textSize=13f;minHeight=dp(39);pad(4,8)
+                        if(t!=filter){background=shape(0);setTextColor(sub)}
                     }.flex())
                 }
             }
@@ -257,49 +301,68 @@ class MainActivity:Activity(){
         val box=listBox?:return
         val saved=screen=="Saved";val q=query;val f=filter
         val ticket=++changed
-        engine.task({
+        val draftKeys=drafts.keys.toSet()
+        val hiddenKeys=prefs.sub("hidden").keys().asSequence().toSet()
+        engine.read({
             if(saved)db.list("stars").filter{safe(it.preview()).contains(q,true)}
             else db.list("rooms").filter{
-                (it.title()+" "+it.str("code")).contains(q,true)&&when(f){"Unread"->it.optInt("unread")>0;"Groups"->it.has("group");"Direct"->!it.has("group");else->true}
+                (it.str("rid") in hiddenKeys)==(f=="Hidden")&&(it.title()+" "+it.str("code")).contains(q,true)&&when(f){"Drafts"->it.str("rid") in draftKeys;"Unread"->it.optInt("unread")>0;"Groups"->it.has("group");"Direct"->!it.has("group");else->true}
             }
         }){items->
-            if(box!==listBox||changed!=ticket)return@task
+            if(box!==listBox||changed!=ticket)return@read
             box.removeAllViews()
             if(items.isEmpty()){
-                box.gravity=Gravity.CENTER
-                if(!saved&&q.isEmpty()&&f=="All"){
-                    box.addView(logo(92));box.gap(12)
-                    box.addView(label("Your private chats",24,true))
-                    box.addView(label("Start a room or join with a code.",15,false,sub))
-                    box.gap(18)
-                    box.addView(button("New chat",true){startRoom(false)},MATCH,WRAP);box.gap()
-                    box.addView(button("Join chat"){startRoom(true)},MATCH,WRAP)
-                    box.gap(18);box.addView(label("End-to-end encrypted",13,false,sub))
-                }else box.addView(label(if(saved)"No saved messages" else "No chats found",17,true))
-                return@task
+                emptyInbox(box,saved,q,f)
+                return@read
             }
             box.gravity=Gravity.TOP
+            if(screen=="History")hint(box,"Hold a chat to hide it or restore it to your inbox.")
             for(s in items){
                 val title=if(saved)safe(s.preview()) else s.title()
                 val unread=s.optInt("unread")
                 val second=if(saved)"Saved message" else when(s.str("state")){
                     "pending"->"Waiting for approval";"rejected"->"Request declined";"closed"->"Chat closed"
-                    else->if(s.arr("pending").length()>0)"Join request" else safe(s.str("last")).ifBlank{if(s.has("group"))"Group" else "Private chat"}
+                    else->when{
+                        s.arr("pending").length()>0->"Join request"
+                        s.arr("people").rows().any{it.str("id")!=s.str("id")&&it.optBoolean("typing")}->"Typing…"
+                        prefs.optBoolean("hide")->"Encrypted message"
+                        s.str("rid") in drafts->"Draft · "+safe(drafts[s.str("rid")].orEmpty().take(100))
+                        else->safe(s.str("last")).ifBlank{if(s.has("group"))"Group" else "Private chat"}
+                    }
                 }
                 val peer=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")}?.str("id")?:""
                 box.addView(row().apply{
-                    pad(10,14);background=shape(0x591E2442,18)
+                    pad(4,10);background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x22AAAAFF),shape(0,15),null)
                     addView(avatar(title,s.sub("group").str("photo",s.sub("photos").str(peer))))
                     addView(col().pad(11,0).apply{
                         addView(label(title,17,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
-                        addView(label(second,14,false,sub).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+                        addView(label(second,14,false,if(second=="Typing…")highlight else sub).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
                     }.flex())
-                    if(unread>0)addView(label("$unread",13,true).apply{background=shape(accent);pad(9,5)})
-                    setOnClickListener{db.get("rooms",s.str("rid"))?.let{room(it)}}
+                    addView(col().apply{
+                        gravity=Gravity.END
+                        if(s.optLong("updated")>0){
+                            val time=Instant.ofEpochMilli(s.optLong("updated")).atZone(ZoneId.systemDefault())
+                            addView(label(time.format(DateTimeFormatter.ofPattern(if(time.toLocalDate()==LocalDate.now())"HH:mm" else "d MMM")),12,false,if(unread>0)highlight else sub))
+                        }
+                        if(unread>0)addView(label("$unread",12,true,Color.WHITE).apply{background=shape(accent);pad(8,3)})
+                        else if(s.optBoolean("muted"))addView(artIcon("BellOff",15,sub))
+                    })
+                    setOnClickListener{db.get("rooms",s.str("rid"))?.let{if(saved)jump=s.optLong("seq");room(it)}}
                     setOnLongClickListener{
                         if(saved){engine.task({db.message(s.str("rid"),s.put("star",false))}){refreshList()}}
                         else if(!s.ready()&&s.str("state")!="pending")confirm("Remove local history?","This cannot be undone.","Remove"){engine.task({engine.forget(s.str("rid"))})}
-                        else copy(s.str("code"))
+                        else{
+                            val actions=mutableListOf<Pair<String,()->Unit>>()
+                            val key=s.str("rid")
+                            if(s.str("code").isNotEmpty())actions.add("Copy room code" to {copy(s.str("code"))})
+                            actions.add((if(f=="Hidden")"Restore chat" else "Hide chat") to {
+                                val h=prefs.sub("hidden")
+                                if(f=="Hidden")h.remove(key) else h.put(key,true)
+                                prefs.put("hidden",h);savePrefs();refreshList()
+                            })
+                            if(key in drafts)actions.add("Remove draft" to {drafts.remove(key);db.remove("drafts",key);refreshList()})
+                            options(s.title(),actions)
+                        }
                         true
                     }
                 });box.gap(6)
@@ -311,8 +374,16 @@ class MainActivity:Activity(){
         clear("Start")
         head(if(join)"Join chat" else "New chat")
         val box=content()
-        box.addView(avatar(profile.str("name"),profile.str("photo"),66))
-        box.addView(label(profile.str("name"),22,true))
+        box.addView(row().apply{
+            background=glass(surface,22);pad(15,14)
+            addView(avatar(profile.str("name"),profile.str("photo"),52))
+            addView(col().pad(10,0).apply{
+                addView(label(if(join)"Joining as" else "Room owner",12,false,sub).pad(2,0))
+                addView(label(profile.str("name"),19,true).pad(2,1))
+            }.flex())
+            addView(action("Pencil","Edit profile"){profilePage{startRoom(join)}})
+        })
+        box.gap(11)
         box.addView(label(if(join)"The owner sees your name and birth date when you request access." else "Anyone with your room code can see your name and optional photo. You approve each member.",15,false,sub))
         box.gap(18)
         val p=profile.copyJson()
@@ -325,9 +396,16 @@ class MainActivity:Activity(){
                 }){busy=false;finish(it)}
             },MATCH,WRAP)
         }else{
-            val code=field("Room code · AB12345","",12)
+            box.addView(label("Room code",14,true,highlight));box.gap(4)
+            val code=field("AB12345","",12).apply{letterSpacing=.18f;textSize=21f;typeface=art.bold}
             code.inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-            box.addView(code);box.gap()
+            box.addView(row().apply{
+                addView(code.flex())
+                addView(action("ClipboardPaste","Paste room code"){
+                    val text=getSystemService(android.content.ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                    code.setText(Regex("[A-Z]{2} ?[0-9]{5}").find(text.uppercase())?.value?:text.take(12))
+                })
+            });box.gap()
             val preview=col()
             box.addView(button("Check room code",true){
                 val text=code.text.toString().uppercase().filter{it.isLetterOrDigit()}
@@ -340,9 +418,14 @@ class MainActivity:Activity(){
                     if(screen!="Start"||code.text.toString().uppercase().filter{it.isLetterOrDigit()}!=text)return@task
                     val owner=r.sub("owner")
                     preview.removeAllViews();preview.gap(23)
-                    preview.addView(avatar(owner.str("name"),owner.str("photo"),58))
-                    preview.addView(label(owner.str("name","Owner profile unavailable"),21,true))
-                    preview.addView(label("Room owner · $text",14,false,sub));preview.gap()
+                    preview.addView(row().apply{
+                        background=glass(surface,20);pad(14)
+                        addView(avatar(owner.str("name"),owner.str("photo"),54))
+                        addView(col().pad(10,0).apply{
+                            addView(label(owner.str("name","Owner profile unavailable"),18,true))
+                            addView(label("Room owner · $text",14,false,sub))
+                        }.flex())
+                    });preview.gap()
                     preview.addView(button("Request to join",true){
                         if(begin("Sending request…"))engine.task({
                             api.join(p,r,db.device()).apply{put("publish",p.optBoolean("share"));db.save(this)}
@@ -358,4 +441,11 @@ class MainActivity:Activity(){
         if(busy)return false
         busy=true;toast(t);return true
     }
+}
+
+fun Dialog.protectDialog(){
+    window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    var c=context
+    while(c is ContextWrapper&&c !is MainActivity)c=c.baseContext
+    (c as? MainActivity)?.screenDialog=this
 }

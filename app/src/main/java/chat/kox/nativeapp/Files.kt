@@ -2,6 +2,8 @@ package chat.kox.nativeapp
 
 import android.content.*
 import android.net.Uri
+import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.provider.OpenableColumns
 import java.io.*
 import java.util.concurrent.*
@@ -80,7 +82,21 @@ class Media(val ctx:Context,val api:Api){
             }
             require(total>0){"Empty file"}
             dir.resolve("done").createNewFile()
-            return obj("file" to file,"mid" to file,"name" to safe,"size" to total,"category" to if(s.has("group"))category(safe) else 2)
+            val result=obj("file" to file,"mid" to file,"name" to safe,"size" to total,"category" to category(safe))
+            if(category(safe) in listOf(16,128))runCatching{
+                val o=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                cr.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,o)}
+                if(o.outWidth>0&&o.outHeight>0){
+                    o.inJustDecodeBounds=false;o.inSampleSize=1
+                    while(maxOf(o.outWidth,o.outHeight)/o.inSampleSize>205)o.inSampleSize*=2
+                    val b=cr.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,o)}
+                    if(b!=null){
+                        val stream=ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,66,stream)
+                        if(stream.size()<=15500)result.put("thumb","data:image/jpeg;base64,"+stream.toByteArray().b64())
+                    }
+                }
+            }
+            return result
         }catch(t:Exception){dir.deleteRecursively();throw t}
     }
     private fun batch(n:Int,fn:(Int)->Unit){
@@ -107,7 +123,7 @@ class Media(val ctx:Context,val api:Api){
         batch(n){i->
             val part=dir.resolve(i.toString())
             if(upload){
-                if(i !in received)api.call("part",obj("file" to file,"index" to i,"data" to part.readBytes().b64()),s)
+                if(i !in received)api.upload(s,file,i,part.readBytes())
             }else{
                 val b=api.download(s,file,i)
                 require(sealPart(s,file,i,b,false).size.toLong()==minOf(bytes-i.toLong()*BLOCK,BLOCK.toLong()))
@@ -116,6 +132,17 @@ class Media(val ctx:Context,val api:Api){
             synchronized(dir){progress(++done*100/n)}
         }
         dir.resolve("done").createNewFile()
+    }
+    fun preview(s:J,d:J):ByteArray{
+        val file=id(d.str("file"));val len=d.getLong("size")
+        require(full(d)&&len in 1..12_582_912)
+        val stream=ByteArrayOutputStream(len.toInt())
+        for(i in 0 until ((len+BLOCK-1)/BLOCK).toInt()){
+            val bytes=sealPart(s,file,i,parts(file).resolve(i.toString()).readBytes(),false)
+            require(bytes.size.toLong()==minOf(BLOCK.toLong(),len-i.toLong()*BLOCK))
+            stream.write(bytes)
+        }
+        return stream.toByteArray()
     }
     fun export(s:J,d:J,to:Uri){
         fileName(d.getString("name"))

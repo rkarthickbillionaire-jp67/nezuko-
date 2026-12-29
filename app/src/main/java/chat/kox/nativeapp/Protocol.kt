@@ -67,7 +67,7 @@ object Keys {
 }
 
 open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat"){
-    private fun post(action:String,data:J,token:String):ByteArray {
+    private fun post(action:String,data:J,token:String,binary:ByteArray?=null):ByteArray {
         val u=URL(endpoint)
         require(u.protocol=="https"||u.host=="127.0.0.1")
         val c=u.openConnection() as HttpURLConnection
@@ -75,9 +75,14 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
             c.connectTimeout=12000
             c.readTimeout=if(action=="download"||action=="part")60000 else 18000
             c.requestMethod="POST"; c.doOutput=true;c.useCaches=false;c.instanceFollowRedirects=false
-            c.setRequestProperty("Content-Type","application/json")
+            if(binary==null)c.setRequestProperty("Content-Type","application/json")
+            else{
+                c.setRequestProperty("Content-Type","application/octet-stream")
+                c.setRequestProperty("X-File",id(data.getString("file")))
+                c.setRequestProperty("X-Index",data.getInt("index").toString())
+            }
             if(token.isNotEmpty())c.setRequestProperty("Authorization","Bearer "+token)
-            val body=data.put("action",action).toString().bytes()
+            val body=binary?:data.put("action",action).toString().bytes()
             c.setFixedLengthStreamingMode(body.size)
             c.outputStream.use{it.write(body)}
             val status=c.responseCode
@@ -163,6 +168,9 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
     fun change(s:J,c:J):Any{
         val purpose=c.str("kind")+":"+s.str("rid")+":"+c.optLong("seq")+":"+c.str("member")
         return (Keys.open(s.str("raw").un64(),purpose,c.str("payload")) as J).get("value")
+    }
+    fun upload(s:J,file:String,index:Int,bytes:ByteArray){
+        post("part",obj("file" to file,"index" to index),s.getString("token"),bytes)
     }
     fun download(s:J,file:String,index:Int)=post("download",obj("file" to file,"index" to index,"binary" to true),s.str("token"))
 }

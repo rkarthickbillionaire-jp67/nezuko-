@@ -12,8 +12,8 @@ import java.time.Period
 
 fun MainActivity.savePrefs(){db.put("local","prefs",prefs)}
 fun MainActivity.toggle(title:String,checked:Boolean,fn:(Boolean)->Unit)=Switch(this).apply{
-    text=title;textSize=16f;setTextColor(ink);minHeight=dp(56);background=shape(surface,14)
-    pad(16,11);isChecked=checked;switchPadding=dp(10)
+    text=title;typeface=art.regular;textSize=15f;setTextColor(ink);minHeight=dp(56);background=glass(surface,15)
+    thumbTintList=android.content.res.ColorStateList.valueOf(Color.WHITE);trackTintList=android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(accent,0xff626881.toInt()));pad(16,11);isChecked=checked;switchPadding=dp(10)
     setOnCheckedChangeListener{_,value->fn(value)}
 }
 fun MainActivity.photo(fn:(String)->Unit){
@@ -24,7 +24,7 @@ fun MainActivity.photo(fn:(String)->Unit){
 fun MainActivity.handleResult(code:Int,result:Int,data:Intent?){
     auth=false
     if(result!=Activity.RESULT_OK)return
-    if(code==70){locked=false;engine.enabled=true;home();return}
+    if(code==70){unlockNow();return}
     val s=fileRoom
     val uri=data?.data
     when(code){
@@ -63,7 +63,7 @@ fun MainActivity.profilePage(done:()->Unit={settingsPage()}){
     clear("Profile");head("My profile")
     val box=content()
     var pic=profile.str("photo")
-    val thumbnail=row()
+    val thumbnail=row().apply{gravity=android.view.Gravity.CENTER}
     fun draw(){thumbnail.removeAllViews();thumbnail.addView(avatar(profile.str("name"),pic,78))}
     draw()
     val name=field("Name",profile.str("name"),48)
@@ -75,16 +75,20 @@ fun MainActivity.profilePage(done:()->Unit={settingsPage()}){
     val place=field("Location",profile.str("location"),100)
     var publish=profile.optBoolean("share")
     with(box){
-        addView(thumbnail);gap()
-        addView(button("Choose photo"){photo{pic=it;draw()}});gap()
-        if(pic.isNotEmpty()){addView(button("Remove photo"){pic="";draw()});gap()}
-        addView(name);gap();addView(dob);addView(age)
-        addView(button("Select date"){
+        addView(thumbnail);gap(2)
+        addView(button("Change photo"){
+            options("Profile photo",listOf("Choose photo" to {photo{pic=it;draw()}},"Remove photo" to {pic="";draw()}))
+        }.apply{setTextColor(highlight);background=shape(0);minHeight=dp(40);pad(8,7)})
+        gap(10)
+        addView(name);gap()
+        val dates=row()
+        dates.addView(dob.flex())
+        dates.addView(action("CalendarDays","Select date",false,highlight){
             val d=runCatching{LocalDate.parse(dob.text.toString())}.getOrDefault(LocalDate.now().minusYears(18))
             DatePickerDialog(this@profilePage,{_,y,m,n->dob.setText(LocalDate.of(y,m+1,n).toString())},d.year,d.monthValue-1,d.dayOfMonth).apply{
                 datePicker.maxDate=now()
-            }.show()
-        });gap();addView(bio);gap();addView(place);gap()
+            }.apply{show();protectDialog()}
+        });addView(dates);addView(age);gap();addView(bio);gap();addView(place);gap()
         addView(toggle("Share photo with rooms",publish){publish=it})
         addView(label("KOX stores an encrypted profile. Only this installation holds its key. Your name and shared photo appear to people with your code. Existing members may keep previous details.",14,false,sub))
         gap()
@@ -103,41 +107,10 @@ fun MainActivity.profilePage(done:()->Unit={settingsPage()}){
         gap(30)
     }
 }
-fun MainActivity.settingsPage(){
-    clear("Settings");head("Settings",false,button("Refresh"){settingsPage()})
-    val box=content()
-    fun section(t:String){box.gap(16);box.addView(label(t,15,true,"#BAB8FF".color()));box.gap(4)}
-    fun item(t:String,f:()->Unit){box.addView(button(t,false,f));box.gap(5)}
-    fun pref(t:String,k:String,default:Boolean=true){
-        box.addView(toggle(t,prefs.optBoolean(k,default)){
-            if(k=="notify"&&it&&Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),12)
-            prefs.put(k,it);savePrefs()
-        });box.gap(4)
-    }
-    box.addView(row().apply{
-        background=shape(surface,20,true);pad(16)
-        addView(avatar(profile.str("name"),profile.str("photo"),58))
-        addView(col().pad(10,0).apply{
-            addView(label(profile.str("name","My profile"),19,true))
-            addView(label("Edit name, photo and bio",13,false,sub))
-        }.flex());addView(label("›",26))
-        setOnClickListener{profilePage()}
-    })
-    section("Appearance")
-    val colors=row()
-    listOf("Iris" to "#7264ED","Blue" to "#266BCD","Jade" to "#147769","Rose" to "#B2426A").forEach{(name,c)->
-        colors.addView(button(name){prefs.put("accent",c.color());savePrefs();accent=c.color();settingsPage()}.apply{
-            background=shape(c.color(),15,accent==c.color());textSize=14f;pad(3,8)
-        }.flex())
-    };box.addView(colors)
-    section("Privacy and storage")
-    if(getSystemService(KeyguardManager::class.java).isDeviceSecure)pref("Require device unlock","lock",false)
-    else box.addView(label("Set an Android screen lock to enable app lock.",14,false,sub))
-    pref("Auto-download to private storage","auto",false)
-    section("Notifications while KOX is open")
-    pref("Allow alerts","notify",false);pref("Messages","messages");pref("Attachments","files");pref("Join requests","requests")
-    pref("Preview messages when unlocked","preview",false)
-    section("Device data")
+fun MainActivity.dataPage(){
+    val box=page("Data controls")
+    fun item(t:String,f:()->Unit){entry(box,if(t.startsWith("Restore"))"CloudUpload" else "Trash2",t,tint=if(t.startsWith("Restore"))highlight else rose,fn=f)}
+    entry(box,"HardDrive","Manage local history","Choose a conversation and what to remove"){manageData()}
     item("Restore encrypted profile"){
         engine.task({
             val d=db.device()
@@ -145,11 +118,11 @@ fun MainActivity.settingsPage(){
             require(r.str("payload").isNotBlank()){"No profile for this device"}
             val p=Keys.open(d.str("key").un64(),"private-profile-v1",r.str("payload")) as J
             db.put("local","profile",p);p
-        }){profile=it;if(screen=="Settings")settingsPage()}
+        }){profile=it;if(screen=="Data controls")settingsPage()}
     }
     item("Clear profile"){
         confirm("Clear profile?","Deletes your profile and owner cards. Messages, room names and chat history remain.","Clear"){
-            engine.task({api.call("clearProfile",obj("sessions" to db.sessions()),db.device());db.remove("local","profile")}){profile=J();if(screen=="Settings")settingsPage()}
+            engine.task({api.call("clearProfile",obj("sessions" to db.sessions()),db.device());db.remove("local","profile")}){profile=J();if(screen=="Data controls")settingsPage()}
         }
     }
     item("Reset and delete my data"){
@@ -158,18 +131,14 @@ fun MainActivity.settingsPage(){
                 val req=obj("nonce" to uuid(),"sessions" to db.sessions())
                 req to api.call("challenge",req.copyJson(),db.device()).getString("code")
             }){(req,code)->
-                if(screen=="Settings")prompt("Type $code to delete permanently","","Confirmation code",6){answer->
+                if(screen=="Data controls")prompt("Type $code to delete permanently","","Confirmation code",6){answer->
                     if(answer.uppercase()!=code)toast("Code did not match")
                     else if(begin("Deleting…"))engine.task({engine.reset(req.put("answer",answer))}){
                         busy=false;profile=J();session=J();prefs=J();drafts.clear();accent="#7264ED".color()
-                        getSystemService(NotificationManager::class.java).cancelAll();home()
+                        setupAlerts(false);applyLook();locked=false;screenProtection();home()
                     }
                 }
             }
         }
     }
-    section("About")
-    item("Share KOX Chat"){share("https://kox-chat.vercel.app/")}
-    box.addView(label("KOX Chat 2.5.0  ·  Native Android\nHistory stays on this device. Keep your installation to retain access to your rooms.",14,false,sub))
-    box.gap(24);tabs()
 }

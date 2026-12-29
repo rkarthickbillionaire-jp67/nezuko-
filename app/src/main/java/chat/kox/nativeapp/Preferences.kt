@@ -1,0 +1,274 @@
+@file:Suppress("DEPRECATION")
+package chat.kox.nativeapp
+import android.app.*
+import android.content.*
+import android.graphics.*
+import android.net.Uri
+import android.os.*
+import android.text.InputType
+import android.view.*
+import android.widget.*
+import java.security.MessageDigest
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import java.net.*
+import java.io.File
+
+const val SITE="https://kox-chat.vercel.app/"
+fun MainActivity.page(name:String,back:()->Unit={settingsPage()}):LinearLayout{
+    clear(name);backAction=back;head(name)
+    return content()
+}
+fun MainActivity.hint(box:LinearLayout,t:String){box.addView(label(t,13,false,sub).pad(6,9))}
+fun MainActivity.option(box:LinearLayout,t:String,k:String,default:Boolean=false,extra:(Boolean)->Unit={}){
+    box.addView(toggle(t,prefs.optBoolean(k,default)){
+        prefs.put(k,it);savePrefs();extra(it)
+    });box.gap(5)
+}
+fun MainActivity.settingsPage(){
+    clear("Settings")
+    head("Settings",false,row().apply{
+        addView(action("Heart","Support KOX",false,rose){support()})
+        addView(action("RefreshCw","Refresh chats"){engine.ping();settingsPage();toast("Checking for messages")})
+    })
+    val box=content()
+    box.addView(row().apply{
+        background=glass(blend(surface,accent,.15f),24);pad(16,17)
+        addView(avatar(profile.str("name"),profile.str("photo"),60))
+        addView(col().pad(12,0).apply{
+            addView(label(profile.str("name","My profile"),19,true).pad(0,1).apply{maxLines=1})
+            addView(label(profile.str("bio").ifBlank{"Edit name, photo and bio"},13,false,sub).pad(0,2).apply{maxLines=2})
+        }.flex())
+        addView(artIcon("Pencil",19,highlight));setOnClickListener{profilePage()}
+    })
+    val teal=if(light)"#107B74".color() else "#48D6BF".color()
+    val blue=if(light)"#2963AC".color() else "#76B8FF".color()
+    section(box,"Preferences")
+    val first=panel(box)
+    entry(first,"Palette","Appearance","Theme, chat wallpaper and text size"){appearance()}
+    entry(first,"ShieldCheck","Privacy & security","Chat lock, typing and previews",teal){security()}
+    entry(first,"Bell","Notifications","Sounds, categories and background sync",blue){alertsPage()}
+    entry(first,"HardDrive","Files & storage","Downloads and local media",rose){storage()}
+    entry(first,"Bookmark","Saved messages","Your private bookmarks"){home("Saved")}
+    section(box,"KOX Chat")
+    val second=panel(box)
+    entry(second,"QrCode","Share KOX Chat",tint=teal){sharePage()}
+    entry(second,"Heart","Support KOX",tint=rose){support()}
+    entry(second,"Info","About, privacy and terms",tint=blue){about()}
+    entry(second,"Database","Data controls",tint=rose){dataPage()}
+    box.gap(12);hint(box,"KOX Chat 2.6.0   ·   Native Android");box.gap(12)
+    tabs()
+}
+fun MainActivity.appearance(){
+    val box=page("Appearance")
+    val example=col().pad(16).apply{background=glass(surface)}
+    example.addView(label("How does this look?",prefs.optInt("size",16)).apply{background=shape(blend(surface,sub,.13f));pad(14,9)})
+    example.gap(7)
+    example.addView(label("Just right",prefs.optInt("size",16),false,Color.WHITE).apply{background=glass(accent);pad(14,9)},LinearLayout.LayoutParams(WRAP,WRAP).apply{gravity=Gravity.END})
+    box.addView(example)
+    section(box,"Accent colour")
+    val colors=row()
+    for(c in listOf("#6756DC","#2367BE","#13766C","#B53863","#AB3A30","#8050B1")){
+        val v=c.color()
+        colors.addView(button(if(v==accent)"✓" else ""){prefs.put("accent",v);savePrefs();applyLook();appearance()}.apply{
+            contentDescription="Accent $c";setTextColor(Color.WHITE);background=shape(v,28);minHeight=dp(40);pad(0,5)
+        },LinearLayout.LayoutParams(0,dp(40),1f).apply{setMargins(dp(3),0,dp(3),0)})
+    }
+    box.addView(colors);box.gap(12)
+    entry(box,"Palette","Custom colour","Enter a dark colour in hex"){prompt("Accent colour","#%06X".format(accent and 0xffffff),"#6756DC",7){
+        val c=runCatching{it.color()}.getOrNull()
+        if(c==null||!it.matches(Regex("#[a-fA-F0-9]{6}"))||Color.luminance(c)>.20f)toast("Use a darker six-digit colour for readable text")
+        else{prefs.put("accent",c);savePrefs();applyLook();appearance()}
+    }}
+    option(box,"Light theme","light"){applyLook();appearance()}
+    option(box,"Chat wallpaper","wallpaper",true)
+    option(box,"Screen animations","motion",true)
+    entry(box,"SlidersHorizontal","Message text size",prefs.optInt("size",16).toString()+" sp"){
+        options("Message text size",listOf(14,16,18,20,22).map{n->"$n sp" to {prefs.put("size",n);savePrefs();appearance()}})
+    }
+}
+fun pinDigest(code:String,salt:String)=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+    .generateSecret(PBEKeySpec(code.toCharArray(),salt.un64(),210000,256)).encoded
+fun MainActivity.pinInput()=field("4 to 10 digits","",10).apply{
+    inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+}
+fun MainActivity.unlockNow(){
+    prefs.remove("failures");prefs.remove("until");if(prefs.has("pinHash"))savePrefs()
+    locked=false;screenProtection();engine.enabled=true;home();showOpening()
+}
+fun MainActivity.unlockControls(){
+    if(prefs.has("pinHash")){
+        val code=pinInput()
+        root.addView(code,dp(235),WRAP);root.gap()
+        root.addView(button("Unlock",true){
+            if(now()<prefs.optLong("until"))return@button toast("Please wait before trying again")
+            if(asking)return@button
+            asking=true
+            val digits=code.text.toString();val salt=prefs.str("salt")
+            engine.read({pinDigest(digits,salt)}){value->
+                asking=false
+                if(locked){
+                    if(MessageDigest.isEqual(value,prefs.str("pinHash").un64()))unlockNow()
+                    else{
+                        val n=prefs.optInt("failures")+1
+                        prefs.put("failures",n)
+                        if(n>=5)prefs.put("until",now()+30_000L)
+                        savePrefs();code.setText("");toast(if(n>=5)"Locked for 30 seconds" else "Incorrect PIN")
+                    }
+                }
+            }
+        },dp(235),WRAP);root.gap()
+    }
+    if(prefs.optBoolean("lock")||!prefs.has("pinHash"))root.addView(button(if(prefs.has("pinHash"))"Use device lock" else "Unlock",true){
+        val i=getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Unlock KOX Chat",null)
+        if(i==null)toast("Set a device screen lock first")else{auth=true;startActivityForResult(i,70)}
+    })
+}
+fun MainActivity.security(){
+    val box=page("Privacy & security")
+    section(box,"Chat lock")
+    if(getSystemService(KeyguardManager::class.java).isDeviceSecure)option(box,"Use Android device lock","lock"){security()}
+    entry(box,"KeyRound",if(prefs.has("pinHash"))"Change app PIN" else "Set app PIN","4 to 10 digits"){
+        val first=pinInput();val again=pinInput().apply{hint="Repeat PIN"}
+        val form=col().pad(16).apply{addView(first);gap();addView(again)}
+        AlertDialog.Builder(this).setTitle("Set an app PIN").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
+            val pin=first.text.toString()
+            if(!pin.matches(Regex("[0-9]{4,10}"))||pin!=again.text.toString())toast("Enter two matching PINs")
+            else{
+                val salt=Keys.bytes(16).b64()
+                engine.read({pinDigest(pin,salt).b64()}){hash->
+                    if(screen=="Privacy & security"){
+                        prefs.put("salt",salt).put("pinHash",hash);savePrefs();security();toast("PIN saved")
+                    }
+                }
+            }
+        }.show().protectDialog()
+    }
+    if(prefs.has("pinHash"))entry(box,"LockKeyhole","Remove PIN"){confirm("Remove PIN?","This turns off PIN protection on this device.","Remove"){
+        listOf("pinHash","salt","failures","until").forEach{prefs.remove(it)};savePrefs();security()
+    }}
+    if(prefs.protected()){
+        entry(box,"Clock","Lock after leaving",if(prefs.optInt("delay")==0)"Immediately" else prefs.optInt("delay").toString()+" seconds"){
+            options("Auto-lock",listOf(0,15,60,300).map{v->(if(v==0)"Immediately" else "$v seconds") to {prefs.put("delay",v);savePrefs();security()}})
+        }
+        box.addView(button("Lock now",true){lock()})
+    }
+    hint(box,"The PIN locks the app screen. Android Keystore protects local data. Keep your PIN safe. There is no PIN recovery by email.")
+    section(box,"Privacy")
+    option(box,"Hide chat list previews","hide")
+    option(box,"Share typing status","typing",true)
+    option(box,"Prevent screenshots","secure",true){screenProtection()}
+    entry(box,"ShieldAlert","Blocked links",prefs.sub("blocked").length().toString()+" blocked"){
+        val blocked=prefs.sub("blocked")
+        if(blocked.length()==0)toast("No blocked links") else options("Unblock link",blocked.keys().asSequence().map{u->u to {blocked.remove(u);savePrefs();security()}}.toList())
+    }
+}
+fun MainActivity.screenProtection(){
+    if(locked||prefs.optBoolean("secure",true))window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+}
+fun MainActivity.alertsPage(){
+    val box=page("Notifications")
+    val on=allowed()&&prefs.optBoolean("notify")
+    box.addView(toggle("Allow notifications",on){v->
+        if(v&&!allowed()){
+            if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),12)
+            else launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
+        }else{
+            prefs.put("notify",v);savePrefs();setupAlerts(v);alertsPage()
+        }
+    })
+    hint(box,if(on)"Android schedules background checks. Battery restrictions may delay alerts." else "Turn on alerts to receive updates when KOX is closed.")
+    if(on){
+        section(box,"Background delivery")
+        box.addView(toggle("Live sync for one hour",engine.live){
+            val i=Intent(this,LiveSync::class.java)
+            if(it)runCatching{startForegroundService(i)}.onFailure{toast("Live sync is unavailable")} else stopService(i)
+        })
+        hint(box,"Keeps a visible notification while checking more often. Uses extra battery and mobile data.")
+        section(box,"Notify me about")
+        for((k,t) in listOf("messages" to "Messages","files" to "Files and photos","requests" to "Requests and approvals","online" to "Online status","sounds" to "Notification sounds"))option(box,t,k,true)
+        option(box,"Show message previews","preview")
+        hint(box,"App lock hides the sender and message in all notifications. Mute individual rooms in chat settings.")
+        box.addView(button("Send test notification"){
+            alert(prefs,"messages","","KOX Chat","Test notification received")
+            if(!prefs.optBoolean("messages",true))toast("Message alerts are disabled")
+        })
+    }
+    entry(box,"Bell","Android notification settings"){launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}
+}
+fun MainActivity.storage(){
+    val box=page("Files & storage")
+    val usage=label("Checking storage…",18,true);box.addView(usage)
+    engine.read({File(filesDir,"parts").walkTopDown().filter{it.isFile}.sumOf{it.length()}}){usage.text=android.text.format.Formatter.formatFileSize(this,it)+" of cached media"}
+    hint(box,"Server copies expire after 24 hours once delivered, or after 48 hours if still undelivered. Local history stays here.")
+    option(box,"Auto-download media","auto")
+    hint(box,"Files up to 1 GB each. APK and EXE files are blocked. Save a file to open it with another Android app.")
+    entry(box,"Database","Manage local history"){manageData()}
+}
+fun MainActivity.manageData(){
+    val box=page("Local history"){storage()}
+    hint(box,"Only removes your selected data from this phone. Exported files, membership and server copies stay intact.")
+    val list=db.list("rooms")
+    if(list.isEmpty())hint(box,"No conversations stored yet.")
+    for(s in list){
+        val key=s.str("rid")
+        entry(box,"MessageCircle",s.title()){
+            val labels=arrayOf("Saved bookmarks","Downloaded media","All local messages, bookmarks and media")
+            val selected=BooleanArray(3)
+            AlertDialog.Builder(this).setTitle(s.title()).setMultiChoiceItems(labels,selected){_,i,v->selected[i]=v}
+                .setNegativeButton("Cancel",null).setPositiveButton("Next"){_,_->
+                    if(selected.any{it})confirm("Remove selected items?","This cannot be undone. Expired files cannot be downloaded again.","Remove"){
+                        engine.task({engine.cleanRoom(key,selected)}){if(screen=="Local history"){toast("Local data removed");manageData()}}
+                    }
+                }.show().protectDialog()
+        }
+    }
+}
+fun MainActivity.sharePage(){
+    val box=page("Share KOX Chat"){home()}
+    box.gravity=Gravity.CENTER
+    box.addView(ImageView(this).apply{setImageResource(R.drawable.website);background=shape(Color.WHITE,24);clipToOutline=true;contentDescription="KOX website QR code"},dp(232),dp(232))
+    box.gap(16);box.addView(label("Scan to open KOX Chat",20,true));box.gap(18)
+    box.addView(button("Share link",true){share(SITE)},MATCH,WRAP);box.gap();box.addView(button("Copy link"){copy(SITE)},MATCH,WRAP)
+}
+fun MainActivity.support(){
+    val box=page("Support KOX"){home()}
+    box.addView(artIcon("Heart",52,rose));box.addView(label("Make a donation",22,true))
+    hint(box,"Choose ₹10 to ₹10,000. The payment app shows the payee before you confirm. No payment is made inside KOX.")
+    val amount=field("Amount in rupees","100",5).apply{inputType=InputType.TYPE_CLASS_NUMBER}
+    box.addView(amount);box.gap()
+    box.addView(row().apply{for(n in listOf(50,100,250,500))addView(button("₹$n"){amount.setText(n.toString())}.flex())})
+    box.gap()
+    box.addView(button("Continue to UPI",true){
+        val n=amount.text.toString().toIntOrNull()
+        if(n==null||n !in 10..10000)return@button toast("Choose ₹10 to ₹10,000")
+        if(!begin("Checking payment details…"))return@button
+        engine.task({
+            val c=URL(SITE+"api/donate").openConnection() as HttpURLConnection
+            try{
+                c.doOutput=true;c.requestMethod="POST";c.instanceFollowRedirects=false;c.readTimeout=10000;c.connectTimeout=10000
+                c.setRequestProperty("Content-Type","application/json")
+                c.outputStream.use{it.write(obj("amount" to n).toString().bytes())}
+                check(c.responseCode==200){"Donations are unavailable right now"}
+                val uri=Uri.parse(J(c.inputStream.bufferedReader().use{it.readText()}).getString("uri"))
+                require(uri.scheme=="upi"&&uri.host=="pay"&&uri.getQueryParameter("am")?.toDoubleOrNull()==n.toDouble())
+                uri
+            }finally{c.disconnect()}
+        }){busy=false;if(screen=="Support KOX")launch(Intent(Intent.ACTION_VIEW,it))}
+    })
+}
+fun MainActivity.about(){
+    val box=page("About KOX Chat")
+    box.addView(logo(70));box.addView(label("KOX Chat 2.6.0",22,true))
+    hint(box,"Native Android edition. Share a code to start an approval-only private chat or a group of up to 200 people.")
+    section(box,"Privacy policy")
+    hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. People with your room code can see your owner name and shared photo. Join requests share your name and birth date with the owner.")
+    hint(box,"A device key protects the local database. Reset in Data controls before uninstalling to remove server data. Uninstalling alone loses your keys. Exported files and other members’ copies can remain.")
+    section(box,"Terms & conditions")
+    hint(box,"Use KOX lawfully. Only share material you have permission to share. Do not impersonate people, distribute malware or send abusive content. Keep backup copies of important files. Delivery and storage are not guaranteed.")
+    entry(box,"ExternalLink","Builds and updates"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/rkarthickbillionaire-jp67/nezuko-/actions")))}
+    for(n in listOf("manrope","lucide"))entry(box,"FileText",n.replaceFirstChar{it.uppercase()}+" license"){
+        confirm("License",assets.open("$n-license.txt").bufferedReader().use{it.readText()},"Done"){}
+    }
+}
