@@ -141,7 +141,7 @@ fun MainActivity.refreshChat(){
                 val votes=m.sub("votes")
                 val total=votes.keys().asSequence().count{votes.optInt(it,-1)==i}
                 card.addView(button(safe(poll.optString(i))+" · $total"){
-                    engine.task({api.react(room,seq,"vote",i);engine.sync(room.copyJson())})
+                    engine.task({api.react(room,seq,"vote",i);db.get("rooms",key)?.let{engine.sync(it)}})
                 }.apply{maxWidth=max})
             }
             val acts=m.sub("reactions")
@@ -154,6 +154,7 @@ fun MainActivity.refreshChat(){
                 else->(if(m.optBoolean("star"))"★  " else "")+(if(m.optLong("version")>0)"edited · " else "")+time+if(mine)if(read)"  ✓✓" else "  ✓" else ""
             }
             add(stamp,11,if(m.has("failed"))rose else "#D0CFE6".color())
+            if(seq==0L)card.getChildAt(card.childCount-1).tag=m.str("mid")
             card.setOnClickListener{
                 if(seq==0L)queueOptions(m)
                 else if(m.has("file"))saveAttachment(room,m)
@@ -180,11 +181,11 @@ fun MainActivity.messageMenu(s:J,m:J){
         add("Reply"){reply=obj("seq" to seq,"sender" to m.str("sender"));quoted?.text="↪ "+safe(m.preview())+"    ×";quoted?.visibility=View.VISIBLE;editor?.requestFocus()}
         add("React"){options("Reaction",listOf("👍","❤️","😂","👏","😮","😢","Remove").map{v->v to {engine.task({api.react(s,seq,"react",if(v=="Remove")J.NULL else v)})}})}
         if(own&&!m.has("file")&&!m.has("poll"))add("Edit"){prompt("Edit message",m.str("text"),max=6500){t->
-            if(t.isNotEmpty())engine.change(key,"edit",obj("seq" to seq,"version" to m.optLong("version"),"flags" to api.flags(t),"payload" to api.encode(s,m.copyJson().put("text",t))))
+            if(t.isNotEmpty())engine.change(key,"edit",obj("seq" to seq,"version" to m.optLong("version"),"flags" to api.flags(t),"payload" to api.encode(s,obj("mid" to m.str("mid"),"text" to t).apply{if(m.has("reply"))put("reply",m.sub("reply"))})))
         }}
         if(s.has("group")){
             val pinned=s.optLong("pinned")==seq
-            if(s.optInt("policy") and 1024==0)add(if(pinned)"Unpin" else "Pin"){engine.change(key,"pin",obj("seq" to if(pinned)null else seq))}
+            if(s.optInt("rights") and 32!=0||s.optInt("policy") and 1024==0)add(if(pinned)"Unpin" else "Pin"){engine.change(key,"pin",obj("seq" to if(pinned)null else seq))}
             if(s.optInt("rights") and 2!=0)add("Delete for everyone"){confirm("Delete message?","Remove this message from the group.","Delete"){engine.change(key,"moderate",obj("seq" to seq))}}
         }
     }

@@ -32,7 +32,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     private fun emit(key:String,value:String=""){ main.post{event?.invoke(key,value)} }
     fun <T> task(work:()->T,done:(T)->Unit={}){
         serial.execute{
-            try{val v=work();main.post{done(v)}}
+            try{val v=work();main.post{if(event!=null)done(v)}}
             catch(e:Exception){emit("error",e.message?:"Try again when connected")}
         }
     }
@@ -178,6 +178,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
                 val env=obj("sender" to m.str("sender"),"payload" to x.str("payload"),"client_id" to m.str("mid"))
                 val d=api.decode(s,env)
                 m.put("text",d.str("text")).put("version",x.optLong("version"))
+                if(m.str("sender")!=s.str("id"))acknowledge(m)
                 if(seq==s.optLong("after"))s.put("last",m.preview())
             }
             "react","vote"->{
@@ -198,7 +199,12 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         val requests=s.arr("pending").length()
         val wasPending=s.str("state")=="pending"
         try{
+            val oldState=s.arr("people").rows().associate{it.str("id") to it.optBoolean("online")}
             val v=api.sync(s,activeRoom,activeRoom&&now()-typing<2300)
+            if(s.optBoolean("onlineAlerts")&&!s.optBoolean("muted")&&!activeRoom){
+                val person=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")&&it.optBoolean("online")&&oldState[it.str("id")]==false}
+                if(person!=null)emit("notice",obj("rid" to rid,"title" to s.title(),"text" to "A member is online").toString())
+            }
             if(activeRoom)s.put("unread",0)
             if(s.ready()){
                 for(m in v.arr("messages").rows())incoming(s,m)

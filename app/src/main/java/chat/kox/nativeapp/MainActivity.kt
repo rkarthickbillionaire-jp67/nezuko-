@@ -100,7 +100,7 @@ class MainActivity:Activity(){
         }
     }
     fun lock(){
-        locked=true;engine.enabled=false;clear("Locked")
+        locked=true;busy=false;engine.enabled=false;clear("Locked")
         root.gravity=Gravity.CENTER
         root.addView(logo(78));root.addView(label("KOX Chat is locked",23,true))
         root.addView(button("Unlock",true){
@@ -118,8 +118,11 @@ class MainActivity:Activity(){
                 val uri=Uri.parse(data)
                 options("File saved",listOf("Open with…" to {launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri,contentResolver.getType(uri)?:"*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))},"Done" to {}))
             }
-            "approved"->if(screen=="Chats"||screen=="History"||rid==data)db.get("rooms",data)?.let{room(it)}
-            "transfer"->notice?.text=engine.progress.values.firstOrNull().orEmpty()
+            "approved"->if(screen=="Chats"||screen=="History"||(screen=="Chat"&&rid==data))db.get("rooms",data)?.let{room(it)}
+            "transfer"->if(rid==data){
+                notice?.text=engine.progress.values.firstOrNull{!it.startsWith("Sending")}.orEmpty()
+                for((id,status) in engine.progress)timeline?.findViewWithTag<TextView>(id)?.text=status
+            }
             "update"->when{
                 screen=="Chat"&&rid==data->refreshChat()
                 screen=="Info"&&rid==data->db.get("rooms",data)?.let{session=it}
