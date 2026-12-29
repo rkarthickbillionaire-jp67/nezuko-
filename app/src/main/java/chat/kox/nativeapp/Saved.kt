@@ -159,9 +159,20 @@ fun MainActivity.secretField(t:String)=field(t,"",128).apply{
     importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
 }
 fun MainActivity.savedPassword(){
-    val a=secretField("4+ digits or 8+ characters")
-    val b=secretField("Repeat PIN or password")
+    val a=secretField("4 or more digits")
+    val b=secretField("Repeat PIN")
     val body=col().apply{
+        fun mode(password:Boolean){
+            for(field in listOf(a,b)){
+                field.setText("")
+                field.inputType=if(password)InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                   else InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            }
+            a.hint=if(password)"8 or more characters" else "4 or more digits"
+            b.hint=if(password)"Repeat password" else "Repeat PIN"
+        }
+        mode(false)
+        addView(toggle("Use a password instead",false){mode(it)});gap()
         addView(a);gap();addView(b)
         hint(this,"Choose at least 4 digits or an 8-character password. Longer is safer. Changing this lock turns off biometric unlock. There is no online recovery.")
     }

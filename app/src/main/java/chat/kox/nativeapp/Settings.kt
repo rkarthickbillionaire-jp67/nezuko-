@@ -36,7 +36,10 @@ fun MainActivity.handleResult(code:Int,result:Int,data:Intent?){
             engine.read({runCatching{
                 val out=contentResolver.openOutputStream(uri,"w")?:error("Choose another folder")
                 out.use{engine.saved.export(it,ref)}
-            }.isSuccess}){toast(if(it)"ZIP saved" else "Export failed. Check Saved and available storage.")}
+            }.isSuccess.also{engine.saved.lock()}}){
+                if(screen=="Saved"&&!locked&&engine.saved.locked())home("Saved")
+                toast(if(it)"ZIP saved" else "Export failed. Check Saved and available storage.")
+            }
         }
         return
     }

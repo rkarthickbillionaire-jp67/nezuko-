@@ -34,15 +34,17 @@ fun MainActivity.donatePage(){
     card.gravity=Gravity.CENTER
     card.pad(18,24)
     card.addView(artIcon("HeartHandshake",55,rose));card.gap(14)
-    card.addView(label("Support KOX Chat",23,true))
-    card.addView(label("Choose an amount or enter your own.",14,false,sub))
+    card.addView(label("Support KOX Chat",23,true).apply{gravity=Gravity.CENTER})
+    card.addView(label("Choose an amount or enter your own.",14,false,sub).apply{gravity=Gravity.CENTER})
     card.gap(18)
     val amount=field("₹10 – ₹10,000","100",5).apply{
         inputType=InputType.TYPE_CLASS_NUMBER;gravity=Gravity.CENTER;textSize=27f
     }
+    card.addView(label("Donation amount  ·  ₹10 to ₹10,000",13,true,highlight))
     card.addView(amount,MATCH,WRAP);card.gap()
     val chips=row()
     for(v in listOf(50,100,250)){
+        if(chips.childCount>0)chips.addView(android.widget.Space(this),dp(6),1)
         chips.addView(button("₹$v"){amount.setText(v.toString());amount.setSelection(amount.length())}.flex())
     }
     card.addView(chips,MATCH,WRAP)

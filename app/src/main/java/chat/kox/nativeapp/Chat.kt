@@ -285,8 +285,8 @@ fun MainActivity.messageMenu(s:J,m:J){
     }
     val marked=engine.saved.contains(m)
     add(if(marked)"Remove from Saved" else "Save message"){
-        withSaved{
-            fun keep(){
+        fun keep(){
+            withSaved{
                 if(m.has("file")&&!marked)toast("Saving a private copy…")
                 engine.read({runCatching{
                     if(marked)engine.saved.remove(engine.saved.ref(m))
@@ -294,14 +294,14 @@ fun MainActivity.messageMenu(s:J,m:J){
                         engine.saved.save(s,m)
                         db.get(key,seq.toString())?.let{db.message(key,it.put("star",true))}
                     }
-                }.isSuccess}){ok->
+                }.isSuccess.also{engine.saved.lock()}}){ok->
                     toast(if(!ok)"Could not save changes. Check storage and connection." else if(marked)"Removed from Saved" else "Saved on this device")
                     if(screen=="Chat")refreshChat()
-                    engine.saved.lock()
+                    if(screen=="Saved"&&engine.saved.locked())home("Saved")
                 }
             }
-            if(m.has("file")&&!marked&&!media.full(m))confirm("Download to Saved?","Keep an independent copy on this device.","Download"){keep()} else keep()
         }
+        if(m.has("file")&&!marked&&!media.full(m))confirm("Download to Saved?","Keep an independent copy on this device.","Download"){keep()} else keep()
     }
     if(!m.has("file")&&m.str("text").isNotBlank())add("Forward"){
         val chats=db.list("rooms").filter{it.ready()&&it.str("rid")!=key}

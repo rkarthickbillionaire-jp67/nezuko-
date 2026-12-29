@@ -253,6 +253,8 @@ class MainActivity:Activity(){
         if(dest in listOf("Saved","History","Chats"))previousTab=dest
         val animate=screen!=dest
         screen=dest;changed++;engine.focus="";engine.typing=0L
+        if(dest=="Saved")window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else screenProtection()
         root.removeAllViews();root.gravity=Gravity.TOP
         root.animate().cancel();root.alpha=1f;root.translationY=0f
         if(animate&&prefs.optBoolean("motion",true)&&android.animation.ValueAnimator.areAnimatorsEnabled()){
