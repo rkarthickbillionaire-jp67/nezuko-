@@ -59,7 +59,11 @@ object Keys {
         val c=Cipher.getInstance("AES/GCM/NoPadding")
         c.init(if(encrypt)Cipher.ENCRYPT_MODE else Cipher.DECRYPT_MODE,SecretKeySpec(key,"AES"),GCMParameterSpec(128,iv))
         c.updateAAD(aad.bytes())
-        return if(encrypt)iv+c.doFinal(b) else c.doFinal(b,12,b.size-12)
+        if(!encrypt)return c.doFinal(b,12,b.size-12)
+        val result=ByteArray(12+c.getOutputSize(b.size))
+        iv.copyInto(result)
+        val size=12+c.doFinal(b,0,b.size,result,12)
+        return if(size==result.size)result else result.copyOf(size)
     }
     fun seal(key:ByteArray,purpose:String,v:Any)=crypt(key,purpose,(if(v is String)J.quote(v) else v.toString()).bytes(),true).b64()
     fun open(key:ByteArray,purpose:String,v:String)=JSONTokener(String(crypt(key,purpose,v.un64(),false),Charsets.UTF_8)).nextValue()
@@ -79,6 +83,7 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
         require(u.protocol=="https"||u.host=="127.0.0.1")
         val c=u.openConnection() as HttpURLConnection
         calls.add(c)
+        var completed=false
         try{
             if(paused)throw java.io.IOException("Paused by Power mode")
             c.connectTimeout=8000
@@ -99,8 +104,8 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
                 val err=runCatching{J(c.errorStream.bufferedReader().use{it.readText()}).str("error")}.getOrDefault("")
                 throw ApiError(status,err.ifBlank{"Connection interrupted ($status)"})
             }
-            return c.inputStream.use{it.readBytes()}
-        }finally{calls.remove(c);c.disconnect()}
+            return c.inputStream.use{it.readBytes()}.also{completed=true}
+        }finally{calls.remove(c);if(!completed)c.disconnect()}
     }
     fun call(action:String,data:J=J(),s:J=J())=J(String(post(action,data,s.str("token")),Charsets.UTF_8))
     fun lookup(code:String)=call("lookup",obj("code" to code)).put("code",code)

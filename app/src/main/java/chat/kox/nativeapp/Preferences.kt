@@ -54,12 +54,13 @@ fun MainActivity.settingsPage(){
     entry(first,"Bookmark","Saved messages","Your private bookmarks"){home("Saved")}
     section(box,"KOX Chat")
     val second=panel(box)
+    entry(second,"Heart","Donate","Support KOX Chat with UPI",rose){donatePage()}
     entry(second,"LogIn","Rejoin an earlier room","Use a code from your previous app"){confirm("Rejoin by code","Copy a room code from your earlier device and get the owner’s approval. This cannot restore old private keys, owner rights or local files.","Enter code"){startRoom(true)}}
     entry(second,"QrCode","Share KOX Chat",tint=teal){sharePage()}
     entry(second,"Menu","Explore features","Find tools and shortcuts"){featureGuide()}
     entry(second,"Info","About, privacy and terms",tint=blue){about()}
     entry(second,"Database","Data controls",tint=rose){dataPage()}
-    box.gap(12);hint(box,"KOX Chat 2.8.0   ·   Native Android");box.gap(12)
+    box.gap(12);hint(box,"KOX Chat 2.8.1   ·   Native Android");box.gap(12)
     tabs()
 }
 fun MainActivity.appearance(){
@@ -90,8 +91,8 @@ fun MainActivity.appearance(){
         options("Message text size",listOf(14,16,18,20,22).map{n->"$n sp" to {prefs.put("size",n);savePrefs();appearance()}})
     }
 }
-fun pinDigest(code:String,salt:String)=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-    .generateSecret(PBEKeySpec(code.toCharArray(),salt.un64(),210000,256)).encoded
+fun pinDigest(code:String,salt:String,iterations:Int=210000)=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+    .generateSecret(PBEKeySpec(code.toCharArray(),salt.un64(),iterations,256)).encoded
 fun MainActivity.pinInput()=field("4 to 10 digits","",10).apply{
     inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
 }
@@ -122,15 +123,20 @@ fun MainActivity.unlockControls(){
             }
         },dp(235),WRAP);root.gap()
     }
-    if(prefs.optBoolean("lock")||!prefs.has("pinHash"))root.addView(button(if(prefs.has("pinHash"))"Use device lock" else "Unlock",true){
-        val i=getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Unlock KOX Chat",null)
-        if(i==null)launch(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))else{auth=true;startActivityForResult(i,70)}
+    if(prefs.optBoolean("lock")||!prefs.has("pinHash"))root.addView(button(if(prefs.has("pinHash"))"Verify on this device" else "Unlock",true){
+        if(Build.VERSION.SDK_INT>=28){verifyInside("Unlock KOX Chat"){unlockNow()};return@button}
+        legacyUnlock()
     })
+    if(Build.VERSION.SDK_INT==28&&prefs.optBoolean("lock")&&!prefs.has("pinHash"))root.addView(button("Use device PIN"){legacyUnlock()})
+}
+private fun MainActivity.legacyUnlock(){
+        val i=getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Unlock KOX Chat",null)
+        if(i==null)toast("Restore your device lock to unlock KOX")else{auth=true;startActivityForResult(i,70)}
 }
 fun MainActivity.security(){
     val box=page("Privacy & security")
     section(box,"Chat lock")
-    if(getSystemService(KeyguardManager::class.java).isDeviceSecure||prefs.optBoolean("lock"))option(box,"Use Android device lock","lock"){security()}
+    if(getSystemService(KeyguardManager::class.java).isDeviceSecure||prefs.optBoolean("lock"))option(box,"Biometrics or device lock","lock"){security()}
     entry(box,"KeyRound",if(prefs.has("pinHash"))"Change app PIN" else "Set app PIN","4 to 10 digits"){
         val first=pinInput();val again=pinInput().apply{hint="Repeat PIN"}
         val form=col().pad(16).apply{addView(first);gap();addView(again)}
@@ -265,7 +271,7 @@ fun MainActivity.sharePage(){
 }
 fun MainActivity.about(){
     val box=page("About KOX Chat")
-    box.addView(logo(70));box.addView(label("KOX Chat 2.8.0",22,true))
+    box.addView(logo(70));box.addView(label("KOX Chat 2.8.1",22,true))
     hint(box,"Native Android edition. Share a code to start an approval-only private chat or a group of up to 200 people.")
     section(box,"Privacy policy")
     hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. Room codes do not reveal your name or photo. Approved members can see your chat profile. Join requests share your name and birth date with the owner.")

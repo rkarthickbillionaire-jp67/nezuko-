@@ -70,8 +70,10 @@ class MainActivity:Activity(){
     var count=60
     var latest=""
     var lastUri:Uri?=null
+    private var hasResumed=false
+    var promptSignal:CancellationSignal?=null
     var auth=false
-    var changed=0
+    @Volatile var changed=0
     val drafts=mutableMapOf<String,String>()
     fun rememberDraft(){
         val key=rid
@@ -120,13 +122,17 @@ class MainActivity:Activity(){
         if(!locked&&lastLeave!=0L&&prefs.protected()&&!auth&&SystemClock.elapsedRealtime()-lastLeave>=prefs.optInt("delay")*1000L)lock()
         lastLeave=0
         engine.visible=true;engine.enabled=!locked
-        if(screen=="Chat"){engine.focus=rid;refreshChat();manager.cancel(rid,261)}
-        else if(listBox!=null)refreshList()
+        if(hasResumed){
+            if(screen=="Chat"){engine.focus=rid;refreshChat();manager.cancel(rid,261)}
+            else if(listBox!=null)refreshList()
+        }
+        hasResumed=true
 
     }
     override fun onPause(){rememberDraft();engine.enabled=false;engine.visible=false;engine.typing=0;super.onPause()}
     override fun onStop(){
-        if(!auth&&engine.saved.protected()){
+        promptSignal?.cancel();promptSignal=null
+        if(engine.saved.protected()){
             engine.saved.lock()
             if(screen=="Saved"&&!locked&&!isFinishing)home("Saved")
         }
@@ -189,7 +195,7 @@ class MainActivity:Activity(){
             "update"->when{
                 screen=="Chat"&&rid==data->refreshChat()
                 screen=="Info"&&rid==data->db.get("rooms",data)?.let{session=it}
-                listBox!=null->refreshList()
+                listBox!=null&&screen!="Saved"->refreshList()
             }
         }
     }
@@ -210,7 +216,7 @@ class MainActivity:Activity(){
     fun button(t:String,primary:Boolean=false,action:()->Unit)=label(t,15,true).apply{
         gravity=Gravity.CENTER;pad(13,11);minHeight=dp(50);if(primary)setTextColor(Color.WHITE)
         background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x36FFFFFF),glass(if(primary)accent else surface,16),null)
-        isFocusable=true;setOnClickListener{action()}
+        isFocusable=true;filterTouchesWhenObscured=true;setOnClickListener{action()}
     }
     fun field(h:String,v:String="",lim:Int=120)=EditText(this).apply{
         hint=h;typeface=art.regular;setText(v);setTextColor(ink);setHintTextColor(sub);textSize=16f;isSingleLine=true
@@ -242,12 +248,17 @@ class MainActivity:Activity(){
         rememberDraft()
         currentFocus?.let{getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
         activeSheet?.dismiss();screenDialog?.dismiss();screenDialog=null;backAction=null
+        promptSignal?.cancel();promptSignal=null
         if(screen=="Saved"&&dest!="Saved")engine.saved.lock()
         if(dest in listOf("Saved","History","Chats"))previousTab=dest
         val animate=screen!=dest
         screen=dest;changed++;engine.focus="";engine.typing=0L
         root.removeAllViews();root.gravity=Gravity.TOP
-        if(animate&&prefs.optBoolean("motion",true)){root.animate().cancel();root.alpha=.88f;root.animate().alpha(1f).setDuration(100).start()}
+        root.animate().cancel();root.alpha=1f;root.translationY=0f
+        if(animate&&prefs.optBoolean("motion",true)&&android.animation.ValueAnimator.areAnimatorsEnabled()){
+            root.alpha=.92f;root.translationY=dp(5).toFloat()
+            root.animate().alpha(1f).translationY(0f).setDuration(130).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
         listBox=null;editor=null;timeline=null;log=null;notice=null;caption=null;requests=null;quoted=null;reply=null
     }
     fun head(title:String,back:Boolean=true,extra:View?=null){
@@ -272,7 +283,11 @@ class MainActivity:Activity(){
                 addView(artIcon(listOf("MessagesSquare","Bookmark","History","Settings")[i],23,color))
                 addView(label(t,12,true,color).pad(0,3).apply{gravity=Gravity.CENTER})
                 isFocusable=true;isSelected=t==screen
-                setOnClickListener{if(t=="Settings")settingsPage() else home(t)}
+                if(isSelected&&prefs.optBoolean("motion",true)){
+                    val icon=getChildAt(0);icon.scaleX=.84f;icon.scaleY=.84f
+                    icon.animate().scaleX(1f).scaleY(1f).setDuration(165).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+                }
+                setOnClickListener{if(t!=screen){if(t=="Settings")settingsPage() else home(t)}}
             }
             nav.addView(tab.flex())
         }
@@ -343,7 +358,7 @@ class MainActivity:Activity(){
         val draftKeys=drafts.keys.toSet()
         val hiddenKeys=prefs.sub("hidden").keys().asSequence().toSet()
         engine.read({
-            if(saved)engine.saved.entries().filter{safe(it.preview()+" "+it.str("title")+" "+it.str("from")).contains(q,true)}
+            if(ticket!=changed)emptyList<J>() else if(saved)engine.saved.entries().filter{safe(it.preview()+" "+it.str("title")+" "+it.str("from")).contains(q,true)}
             else db.list("rooms").filter{
                 (it.str("rid") in hiddenKeys)==(f=="Hidden")&&(it.title()+" "+it.str("code")).contains(q,true)&&when(f){"Drafts"->it.str("rid") in draftKeys;"Unread"->it.optInt("unread")>0;"Groups"->it.has("group");"Direct"->!it.has("group");else->true}
             }

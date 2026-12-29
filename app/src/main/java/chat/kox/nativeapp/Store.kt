@@ -44,8 +44,10 @@ class Store(context:Context, private val testKey:SecretKey?=null):SQLiteOpenHelp
     fun put(bucket:String,k:String,v:J,stamp:Long=now()){
         val c=cipher()
         c.init(Cipher.ENCRYPT_MODE,master);c.updateAAD("$bucket/$k".bytes())
-        val payload=c.iv+c.doFinal(v.toString().bytes())
+        val plain=v.toString()
+        val payload=c.iv+c.doFinal(plain.bytes())
         writableDatabase.execSQL("INSERT OR REPLACE INTO records VALUES (?,?,?,?)",arrayOf(bucket,k,stamp,payload))
+        if(bucket!="local"&&payload.size<260000)recent.put("$bucket/$k",payload to plain)
     }
     private fun read(bucket:String,k:String,b:ByteArray):J{
         val key="$bucket/$k"
@@ -65,8 +67,8 @@ class Store(context:Context, private val testKey:SecretKey?=null):SQLiteOpenHelp
         while(it.moveToNext())out.add(read(bucket,it.getString(0),it.getBlob(1)))
         out
     }
-    fun remove(bucket:String,k:String){writableDatabase.delete("records","bucket=? AND k=?",arrayOf(bucket,k))}
-    fun clear(bucket:String){writableDatabase.delete("records","bucket=?",arrayOf(bucket))}
+    fun remove(bucket:String,k:String){recent.remove("$bucket/$k");writableDatabase.delete("records","bucket=? AND k=?",arrayOf(bucket,k))}
+    fun clear(bucket:String){dropCache();writableDatabase.delete("records","bucket=?",arrayOf(bucket))}
     fun reset(){dropCache();writableDatabase.delete("records",null,null)}
     fun device()=get("local","device")?:obj("token" to Keys.bytes(32).hex(),"key" to Keys.bytes(32).b64()).also{put("local","device",it)}
     fun sessions()=A(list("rooms").map{it.str("token")})

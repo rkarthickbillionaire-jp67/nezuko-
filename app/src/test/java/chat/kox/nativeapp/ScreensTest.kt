@@ -37,6 +37,7 @@ class ScreensTest {
             a.prefs.put("motion",false)
             a.listBox!!.removeAllViews();a.emptyInbox(a.listBox!!,false,"","All")
             render("chats")
+            a.donatePage();render("donate")
             a.settingsPage();render("settings")
             a.alertsPage();render("alerts")
             a.powerPage();render("power")

@@ -40,7 +40,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
             if(value){
                 api.paused=false
                 dirty.set(true)
-                timer=serial.scheduleAtFixedRate({cycle()},0,1000,TimeUnit.MILLISECONDS)
+                timer=serial.scheduleAtFixedRate({cycle()},0,500,TimeUnit.MILLISECONDS)
             }else{
                 if(power)api.pause()
                 db.dropCache()
@@ -116,7 +116,12 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         if(!enabled||(!power&&db.get("local","push")!=null&&!db.get("binding",s.str("rid"))?.str("stamp").isNullOrBlank()))return
         context.alert(prefs,kind,s.str("rid"),s.title(),body)
     }
+    @Volatile private var rapidUntil=0L
     @Volatile var focus=""
+        set(value){
+            if(value.isNotEmpty()&&field!=value)rapidUntil=now()+12_000L
+            field=value
+        }
     @Volatile var typing=0L
     @Volatile var event:((String,String)->Unit)?=null
     private var position=0
@@ -177,6 +182,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         progress.clear();attempts.clear();focus=""
     }
     fun enqueue(s:J,d:J){
+        if(!power)rapidUntil=now()+15_000L
         val rid=s.str("rid")
         d.put("rid",rid).put("sender",s.str("id"))
         if(!d.has("mid"))d.put("mid",uuid())
@@ -334,13 +340,14 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         try{
             val oldState=s.arr("people").rows().associate{it.str("id") to it.optBoolean("online")}
             val v=api.sync(s,activeRoom,activeRoom&&now()-typing<2300)
-            if(v.optInt("android")>280&&checked==0L){checked=now();emit("updateAvailable")}
+            if(v.optInt("android")>281&&checked==0L){checked=now();emit("updateAvailable")}
             if(s.optBoolean("onlineAlerts")&&!s.optBoolean("muted")&&!activeRoom){
                 val person=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")&&it.optBoolean("online")&&oldState[it.str("id")]==false}
                 if(person!=null)alert(s,"online",s.nameOf(person.str("id"))+" is online")
             }
             if(activeRoom)s.put("unread",0)
             if(s.ready()){
+                if(activeRoom&&!power&&v.arr("messages").length()>0)rapidUntil=now()+15_000L
                 for(m in v.arr("messages").rows())incoming(s,m)
                 for(x in v.arr("changes").rows())runCatching{applyChange(s,x)}
                 if(!v.isNull("activity"))s.put("activity",v.optLong("activity"))
@@ -385,7 +392,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     }
     private fun cycle(){
         val start=android.os.SystemClock.elapsedRealtime()
-        if(!enabled||lastCycle!=0L&&start-lastCycle<(if(power)2400 else 650))return
+        if(!enabled||lastCycle!=0L&&start-lastCycle<(if(power)2700 else if(focus.isNotEmpty()&&now()<rapidUntil)400 else 850))return
         lastCycle=start
         kick()
         runCatching{

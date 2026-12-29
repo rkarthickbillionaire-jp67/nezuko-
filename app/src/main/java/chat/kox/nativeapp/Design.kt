@@ -129,6 +129,7 @@ fun MainActivity.homeHeader(tab:String){
         if(tab=="Chats")addView(logo(38))
         addView(label(if(tab=="Chats")"KOX Chat" else tab,24,true).pad(if(tab=="Chats")10 else 3,4).flex())
         if(tab=="Chats"){
+            if(resources.configuration.screenWidthDp>=360)addView(action("Heart","Donate",c=rose){donatePage()})
             addView(action("Menu","Explore features"){featureGuide()})
             addView(action("QrCode","Share KOX"){sharePage()})
         }
@@ -229,7 +230,7 @@ fun MainActivity.featureGuide(){
         }
         item("Plus","New chat","Create a private room"){startRoom(false)}
         item("LogIn","Join chat","Use a room code"){startRoom(true)}
-        item("Bookmark","Saved messages","Private password and ZIP export"){home("Saved")}
+        item("Bookmark","Saved messages","PIN, biometrics and ZIP export"){home("Saved")}
         item("UserRound","Profile","Name, birth date, photo and bio"){profilePage()}
         item("Users","Groups & admins","Open a chat → gear → Convert to group or manage members"){home()}
         item("Paperclip","Attachments & polls","Tap + beside your message to send files, photos or a poll"){home()}
@@ -241,6 +242,7 @@ fun MainActivity.featureGuide(){
         item("ShieldCheck","Privacy & security","PIN, device lock, blocked links"){security()}
         item("HardDrive","Files & storage","Downloads and local history"){storage()}
         item("Database","Data controls","Profile and reset"){dataPage()}
+        item("Heart","Donate","Open a UPI app"){donatePage()}
         item("QrCode","Share KOX","QR code and website link"){sharePage()}
     }
     render("");input.watch{render(it)}

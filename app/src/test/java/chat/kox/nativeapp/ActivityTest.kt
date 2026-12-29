@@ -78,6 +78,38 @@ class ActivityTest {
             assertNull(db.get("rooms",rid))
         }
     }
+    @Test fun pinUpgradeAndCooldown(){
+        val ctx=RuntimeEnvironment.getApplication()
+        Store(ctx,SecretKeySpec(Keys.bytes(32),"AES")).use{db->
+            val engine=Engine(ctx,db)
+            try{
+                db.reset()
+                val key=Keys.bytes(32)
+                val salt=Keys.bytes(24).b64()
+                db.put("local","saved-key",obj("salt" to salt,"wrapped" to Keys.seal(pinDigest("old password",salt),"saved master",key.b64())))
+                val box=engine.saved
+                box.unlock("old password")
+                val room=uuid()
+                box.save(obj("rid" to room),obj("rid" to room,"seq" to 1,"text" to "preserved"))
+                assertFalse(validSaved("123"))
+                assertFalse(validSaved("abcd"))
+                box.password("0042")
+                assertTrue(box.locked())
+                box.unlock("0042")
+                assertEquals("preserved",box.entries().first().str("text"))
+                box.lock()
+                db.put("local","saved-attempts",obj("count" to 4))
+                assertTrue(runCatching{box.unlock("0000")}.isFailure)
+                assertTrue(box.paused())
+                assertTrue(runCatching{box.unlock("0042")}.isFailure)
+                assertTrue(box.locked())
+            }finally{engine.close();db.reset()}
+        }
+    }
+    @Test fun donationGuard(){
+        for(n in listOf(0,9,10,10000,10001))assertTrue(runCatching{donationLink("upi://pay?pa=untrusted",n)}.isFailure)
+        assertTrue(runCatching{donationLink("https://example.org",100)}.isFailure)
+    }
     @Test fun dateAndPrivacy(){
         val today=LocalDate.of(2026,12,29)
         assertEquals(23,ageOf("2002-12-30",today))

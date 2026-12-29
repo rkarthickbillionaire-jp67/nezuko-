@@ -23,17 +23,50 @@ class SavedBox(val db:Store,val media:Media){
         secret=key
         return key
     }
+    fun bio()=db.get("local","saved-key")?.optJSONObject("bio")
+    @Synchronized fun disableBio(){
+        val cfg=db.get("local","saved-key")?:return
+        check(!locked());cfg.remove("bio");db.put("local","saved-key",cfg);removeBioKey()
+    }
+    @Synchronized fun enableBio(c:javax.crypto.Cipher){
+        val cfg=db.get("local","saved-key")!!
+        check(cfg.has("salt")&&!locked())
+        c.updateAAD("KOX Saved v1".bytes())
+        cfg.put("bio",obj("iv" to c.iv.b64(),"wrapped" to c.doFinal(key()).b64()))
+        db.put("local","saved-key",cfg)
+    }
+    @Synchronized fun unlockBio(c:javax.crypto.Cipher,cfg:J){
+        check(bio()?.str("wrapped")==cfg.str("wrapped"))
+        c.updateAAD("KOX Saved v1".bytes())
+        secret=c.doFinal(cfg.str("wrapped").un64()).also{check(it.size==32)}
+        db.remove("local","saved-attempts")
+    }
+    fun paused()=(db.get("local","saved-attempts")?.optLong("until")?:0L)>now()
     @Synchronized fun unlock(password:String){
-        val c=db.get("local","saved-key")?:return
-        secret=(Keys.open(pinDigest(password,c.getString("salt")),"saved master",c.getString("wrapped")) as String).un64()
+        val c=db.get("local","saved-key")?:error("Not protected")
+        check(!paused())
+        val salt=c.getString("salt")
+        val pass=pinDigest(password,salt,c.optInt("iterations",210000))
+        try{
+            secret=(Keys.open(pass,"saved master",c.getString("wrapped")) as String).un64()
+            db.remove("local","saved-attempts")
+        }catch(e:Exception){
+            val count=(db.get("local","saved-attempts")?.optInt("count")?:0)+1
+            db.put("local","saved-attempts",obj("count" to count,"until" to if(count>=5)now()+30000L else 0L))
+            throw e
+        }finally{pass.fill(0)}
     }
     @Synchronized fun password(password:String){
-        require(password.length>=8)
+        require(validSaved(password))
         val salt=Keys.bytes(24).b64()
-        db.put("local","saved-key",obj("salt" to salt,"wrapped" to Keys.seal(pinDigest(password,salt),"saved master",key().b64())))
-        lock()
+        val pass=pinDigest(password,salt,600000)
+        try{
+            db.put("local","saved-key",obj("salt" to salt,"iterations" to 600000,"pin" to password.all{it in '0'..'9'},
+                "wrapped" to Keys.seal(pass,"saved master",key().b64())))
+            db.remove("local","saved-attempts");removeBioKey();lock()
+        }finally{pass.fill(0)}
     }
-    fun clear(){lock();base.deleteRecursively()}
+    fun clear(){lock();removeBioKey();base.deleteRecursively()}
     fun ref(m:J)=id(m.getString("rid"))+"/"+m.getLong("seq")
     fun contains(m:J)=db.get("kept",ref(m))!=null||db.get("stars",ref(m))!=null
     @Synchronized fun save(s:J,m:J,legacy:Boolean=false){
@@ -100,14 +133,24 @@ class SavedBox(val db:Store,val media:Media){
     }
 }
 
+fun validSaved(value:String)=value.matches(Regex("[0-9]{4,128}"))||value.length in 8..128
 fun MainActivity.withSaved(done:()->Unit){
     val box=engine.saved
     if(!box.locked()){done();return}
-    val input=secretField("Saved password")
+    if(box.bio()!=null&&android.os.Build.VERSION.SDK_INT>=28){
+        options("Unlock Saved",listOf("Use biometrics" to {savedBiometric(false,done)},"Use PIN or password" to {passwordPrompt(done)}))
+    }else passwordPrompt(done)
+}
+fun MainActivity.passwordPrompt(done:()->Unit){
+    val box=engine.saved
+    if(box.paused()){toast("Too many tries. Wait 30 seconds.");return}
+    val input=secretField("Saved PIN or password")
+    if(box.db.get("local","saved-key")?.optBoolean("pin")==true)input.inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+    val page=screen
     KoxForm(this).setTitle("Unlock Saved").setView(input).setPositiveButton("Unlock"){_,_->
         val value=input.text.toString()
         engine.read({runCatching{box.unlock(value)}.isSuccess}){ok->
-            if(!engine.visible||locked)box.lock() else if(ok)done() else toast("Wrong password")
+            if(!engine.visible||locked||screen!=page)box.lock() else if(ok)done() else toast(if(box.paused())"Wait 30 seconds before trying again" else "Incorrect PIN or password")
         }
     }.show().protectDialog()
 }
@@ -116,15 +159,15 @@ fun MainActivity.secretField(t:String)=field(t,"",128).apply{
     importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
 }
 fun MainActivity.savedPassword(){
-    val a=secretField("8 or more characters")
-    val b=secretField("Repeat password")
+    val a=secretField("4+ digits or 8+ characters")
+    val b=secretField("Repeat PIN or password")
     val body=col().apply{
         addView(a);gap();addView(b)
-        hint(this,"This password protects Saved on this device. Keep it safe. There is no online recovery.")
+        hint(this,"Choose at least 4 digits or an 8-character password. Longer is safer. Changing this lock turns off biometric unlock. There is no online recovery.")
     }
-    KoxForm(this).setTitle("Saved password").setView(body).setPositiveButton("Set password"){_,_->
+    KoxForm(this).setTitle("Saved lock").setView(body).setPositiveButton("Save"){_,_->
         val text=a.text.toString()
-        if(text.length<8||text!=b.text.toString())toast("Enter two matching passwords of at least 8 characters")
+        if(!validSaved(text)||text!=b.text.toString())toast("Enter matching PINs or passwords")
         else engine.read({engine.saved.migrate();engine.saved.password(text)}){
             if(screen=="Saved")home("Saved")
         }
@@ -141,21 +184,22 @@ fun MainActivity.savedExport(ref:String?=null){
 }
 fun MainActivity.savedControls(){
     val store=engine.saved
-    if(store.locked()){
-        val box=content()
-        box.gravity=Gravity.CENTER
-        box.addView(artIcon("LockKeyhole",58,highlight));box.gap(16)
-        box.addView(label("Saved is locked",21,true));hint(box,"Enter your separate password to open Saved.")
-        box.addView(button("Unlock Saved",true){withSaved{home("Saved")}})
-        tabs();return
-    }
+    if(store.locked())return savedGate()
     val actions=row().pad(15,4)
     actions.addView(button("Export ZIP",true){savedExport()}.apply{
         setCompoundDrawables(symbol("Download",18,android.graphics.Color.WHITE),null,null,null);compoundDrawablePadding=dp(7)
     }.flex())
-    actions.addView(button(if(store.protected())"Change password" else "Set password"){savedPassword()}.flex())
+    actions.addView(Space(this),dp(8),1)
+    actions.addView(button(if(store.protected())"Change lock" else "Set PIN"){savedPassword()}.flex())
     if(store.protected())actions.addView(action("Lock","Lock Saved"){store.lock();home("Saved")})
     root.addView(actions)
+    if(store.protected()&&android.os.Build.VERSION.SDK_INT>=28){
+        root.addView(col().pad(15,2).apply{
+            addView(button(if(store.bio()==null)"Enable biometrics" else "Remove biometrics"){savedBiometric(true){home("Saved")}}.apply{
+                setCompoundDrawables(symbol("Fingerprint",22,highlight),null,null,null)
+            },MATCH,WRAP)
+        })
+    }
     root.addView(label("Only on this device  ·  Kept when chats are deleted",13,false,sub).pad(20,8))
 }
 fun MainActivity.savedItem(box:LinearLayout,m:J){

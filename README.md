@@ -1,10 +1,10 @@
-# KOX Chat for Android · 2.8.0
+# KOX Chat for Android · 2.8.1
 
 Native Kotlin app for Android 8.0 and newer. Android views render the entire app. The client contacts the KOX Chat Vercel API over HTTPS. Neon and media credentials stay on the server. The repository contains the Android client only. Keep the Vercel Git deployment setting disabled for this repository so Android builds do not replace the website.
 
 ## Upgrading from 2.7
 
-The 2.8 release uses the same application ID, `chat.kox.mobile`, with version code 280. Install the signed build over the official signed 2.7 release. Keep your app data. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
+The 2.8 release uses the same application ID, `chat.kox.mobile`, with version code 281. Install the signed build over the official signed 2.7 release. Keep your app data. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
 
 ## Release build
 
@@ -38,11 +38,11 @@ Power mode reduces foreground checks to about every three seconds. It stops poll
 
 ## Local data
 
-Android Keystore protects database records. The optional 4–10 digit PIN gates the app interface. It does not change the keystore key. The system device lock can be used instead or as a fallback. Hide a chat by holding it, then restore it under History → Hidden. Drafts are local. Download full files manually. Image, text and PDF previews support files up to 12 MiB. Other documents can be saved and opened in an Android app. Direct payment links have been retired for owner privacy.
+Android Keystore protects database records. The optional 4–10 digit PIN gates the app interface. It does not change the keystore key. The system device lock can be used instead or as a fallback. Hide a chat by holding it, then restore it under History → Hidden. Drafts are local. Download full files manually. Image, text and PDF previews support files up to 12 MiB. Other documents can be saved and opened in an Android app. Donate opens a UPI app after a user chooses an amount. The destination is checked against the expected QR digest.
 
 ## Saved messages
 
-Saved copies are independent of chat and server retention. Optional password protection wraps a device-only collection key. Export creates a readable ZIP with a JSON index and attached files. A full data reset or uninstall destroys the collection. The new menu in Chats and Settings opens the feature finder.
+Saved copies are independent of chat and server retention. Optional PIN (4 or more digits) or password protection wraps a device-only collection key. Export creates a readable ZIP with a JSON index and attached files. A full data reset or uninstall destroys the collection. Biometric unlock uses a per-use Android Keystore key on compatible Android 9+ devices. Changing the Saved lock removes biometric access. The menu in Chats and Settings opens the feature finder.
 
 ## Tests
 

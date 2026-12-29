@@ -77,6 +77,7 @@ fun MainActivity.room(s:J){
     root.addView(compose)
     compose.visibility=if(s.ready())View.VISIBLE else View.GONE
     refreshChat()
+    if(engine.enabled&&!engine.power)engine.ping()
 }
 fun MainActivity.sendText(d:J){
     val s=session
