@@ -1,0 +1,139 @@
+package chat.kox.nativeapp
+import android.app.AlertDialog
+import android.widget.ScrollView
+
+fun MainActivity.infoPage(){
+    val key=rid
+    val s=db.get("rooms",key)?:return home()
+    session=s;clear("Info");head("Chat settings")
+    val box=content()
+    val owner=s.optBoolean("host")
+    val grouped=s.has("group")
+    val group=s.sub("group")
+    val rights=s.optInt("rights")
+    val others=s.arr("people").rows()
+    fun can(bit:Int)=rights and bit!=0
+    fun act(a:String,d:J){
+        engine.change(key,a,d){if(screen=="Info"&&rid==key)infoPage()}
+    }
+    fun section(t:String){box.gap(15);box.addView(label(t,15,true,"#BAB8FF".color()));box.gap(5)}
+    fun item(t:String,f:()->Unit){box.addView(button(t,false,f));box.gap(5)}
+    fun prefsRow(t:String,k:String,name:String){
+        box.addView(toggle(t,s.optBoolean(k)){act("preferences",obj("name" to name,"enabled" to it))});box.gap(5)
+    }
+    val otherId=others.firstOrNull{it.str("id")!=s.str("id")}?.str("id")?:""
+    val img=if(grouped)group.str("photo") else s.sub("photos").str(otherId)
+    box.addView(avatar(s.title(),img,68))
+    box.addView(label(s.title(),22,true))
+    if(group.str("bio").isNotBlank())box.addView(label(group.str("bio"),15,false,sub))
+    if(!s.ready()){
+        box.addView(label("Room status · "+s.str("state")))
+        if(s.str("state")=="pending")item("Cancel join request"){engine.change(key,"cancel"){home()}}
+        return
+    }
+    val code=s.str("code")
+    if(code.isNotEmpty()){
+        section("Room code")
+        item("$code   ·   Copy"){copy(code)}
+        item("Share invitation"){share("Join my KOX Chat with code $code\nhttps://kox-chat.vercel.app/")}
+    }
+    if(grouped&&can(8)){
+        fun changeCode(mode:String){
+            confirm("Change room access?","The old code will stop working and pending requests will be declined.","Continue"){act("invite",obj("mode" to mode))}
+        }
+        if(code.isNotEmpty())item("Disable code"){changeCode("disable")}
+        item("Generate new code"){changeCode("rotate")}
+    }
+    section("Privacy")
+    prefsRow("Read receipts","reads","reads");prefsRow("Mute notifications","muted","mute")
+    prefsRow("Online alerts","onlineAlerts","online")
+    box.addView(label("Compare this security code with the other members in person or on a trusted call.",14,false,sub))
+    val fingerprint=Keys.fingerprint(s)
+    item(fingerprint){copy(fingerprint)}
+    if((owner&&!grouped)||(grouped&&(can(16)||s.optInt("policy") and 2048==0))){
+        section("Group")
+        item(if(grouped)"Edit group details" else "Convert to group"){
+            val form=col().pad(18)
+            val name=field("Group name",group.str("name"),48)
+            val bio=field("Group bio",group.str("bio"),160)
+            var pic=group.str("photo")
+            form.addView(name);form.gap();form.addView(bio);form.gap()
+            val imageButton=button("Choose group photo"){}
+            imageButton.setOnClickListener{photo{pic=it;imageButton.text="Photo ready"}}
+            form.addView(imageButton)
+            AlertDialog.Builder(this).setTitle(if(grouped)"Group details" else "Make a group · up to 200").setView(form)
+                .setNegativeButton("Cancel",null).setPositiveButton(if(grouped)"Save" else "Convert"){_,_->
+                    if(name.text.isBlank())toast("Enter a group name")
+                    else{
+                        val data=obj("name" to name.text.toString().trim(),"bio" to bio.text.toString().trim(),"photo" to pic)
+                        act(if(grouped)"editGroup" else "convert",obj("group" to Keys.seal(s.str("raw").un64(),"group:"+key,data)))
+                    }
+                }.show()
+        }
+    }
+    fun policy(person:J?=null){
+        val labels=listOf("Text messages","Files","Links","Emoji","Photos","Videos","Audio","GIFs","Polls","Reactions","Pin messages","Edit group info","See code")
+        var mask=person?.optInt("restricted")?:s.optInt("defaults",3072)
+        val form=col().pad(16)
+        if(person!=null)form.addView(label("Group restrictions still apply.",14,false,sub))
+        for((i,name) in labels.withIndex()){
+            val bit=1 shl i
+            form.addView(toggle(name,mask and bit==0){mask=if(it)mask and bit.inv() else mask or bit})
+        }
+        AlertDialog.Builder(this).setTitle("Allow members to use").setView(ScrollView(this).apply{addView(form)})
+            .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
+                val body=obj("mask" to mask,"slow" to s.optInt("slow"))
+                if(person!=null)body.put("member",person.str("id"))
+                act("policy",body)
+            }.show()
+    }
+    if(grouped&&can(4)){
+        section("Group permissions")
+        item("Member permissions"){policy()}
+        item("Slow mode · "+s.optInt("slow")+"s"){
+            options("Interval between messages",listOf(0,5,10,30,60,300,900,3600).map{seconds->
+                (if(seconds==0)"Off" else "$seconds seconds") to {act("policy",obj("mask" to s.optInt("defaults",3072),"slow" to seconds))}
+            })
+        }
+        box.addView(toggle("Only admins can post",s.optBoolean("announcements")){act("broadcast",obj("enabled" to it))})
+    }
+    section("Members · "+others.size)
+    for(person in others){
+        val who=person.str("id")
+        val name=s.nameOf(who)
+        val level=person.optInt("admin_rights")
+        val host=person.str("state")=="host"
+        val role=if(host)"Owner" else if(level!=0)"Admin" else "Member"
+        val status=if(person.optBoolean("online"))"Online" else "Offline"
+        val actions=mutableListOf<Pair<String,()->Unit>>()
+        if(grouped&&!host&&who!=s.str("id")){
+            if(owner)actions.add("Manage admin rights" to {
+                val names=arrayOf("Remove members","Delete messages","Manage permissions","Manage invite code","Edit group","Pin messages")
+                val values=BooleanArray(6){level and (1 shl it)!=0}
+                AlertDialog.Builder(this).setTitle(name).setMultiChoiceItems(names,values){_,i,v->values[i]=v}
+                    .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
+                        val selected=values.indices.sumOf{if(values[it])1 shl it else 0}
+                        act("role",obj("member" to who,"rights" to selected))
+                    }.show()
+            })
+            if(can(4)&&(owner||level==0))actions.add("Member permissions" to {policy(person)})
+            if(can(1)&&(owner||level==0))actions.add("Remove member" to {
+                confirm("Remove $name?","Previously saved messages may remain on their device.","Remove"){act("remove",obj("member" to who))}
+            })
+        }
+        box.addView(row().pad(10,8).apply{
+            addView(avatar(name,s.sub("photos").str(who),44))
+            addView(col().pad(7,0).apply{addView(label(name,16,true));addView(label("$role · $status",13,false,sub))}.flex())
+            if(actions.isNotEmpty())addView(button("•••"){options(name,actions)}.apply{contentDescription="Manage $name"})
+        })
+    }
+    if(owner){
+        section("Room data")
+        item("End chat permanently"){
+            confirm("End chat for everyone?","This removes the room and server history and clears your local chat. Other members may have saved their own copies.","End chat"){
+                engine.change(key,"end"){drafts.remove(key);home()}
+            }
+        }
+    }
+    box.gap(30)
+}
