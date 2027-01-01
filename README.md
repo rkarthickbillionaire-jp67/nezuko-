@@ -1,10 +1,10 @@
-# KOX Chat for Android · 2.8.2
+# KOX Chat for Android · 2.8.3
 
 Native Kotlin app for Android 8.0 and newer. Android views render the entire app. The client contacts the KOX Chat Vercel API over HTTPS. Neon and media credentials stay on the server. The repository contains the Android client only. Keep the Vercel Git deployment setting disabled for this repository so Android builds do not replace the website.
 
 ## Upgrading from 2.7
 
-The 2.8.2 release uses the same application ID, `chat.kox.mobile`, with version code 282. Install the signed build over the official signed 2.7 or 2.8 release. Keep your app data. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
+The 2.8.3 release uses the same application ID, `chat.kox.mobile`, with version code 283. Install the signed build over the official signed 2.7 or 2.8 release. Keep your app data. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
 
 ## Release build
 
@@ -32,9 +32,13 @@ The app uses P-256 key agreement and AES-GCM compatible with KOX web. The Androi
 
 Open Settings → Notifications, enable alerts and grant Android permission. Choose categories, sound and previews. Room settings can mute a conversation. When the app lock is on, previews stay private. Tapping a notification selects the matching room after unlocking.
 
-Normal mode targets one-second foreground checks, with active-room priority, batched inbox checks and a separate outbox. Timing depends on network conditions and server load. No periodic job or continuous background service is installed. For optional closed-app alerts, choose Connect server alerts, allow notifications in a supported browser and return to KOX. A dedicated browser service worker receives generic messages through Web Push. The browser requires permission and network access. No message text or decryption key is passed to the browser for these alerts. Reconnect after clearing browser data.
+Normal mode targets one-second foreground checks, with active-room priority, batched inbox checks and a separate outbox. Timing depends on network conditions and server load. With notifications and missed-alert checks enabled, Android schedules a small private check every 15 minutes or later. It returns counters and membership status without messages, media, or a read acknowledgement. It runs only outside the app and turns off in Power mode. No always-on service runs. For optional closed-app alerts, choose Connect server alerts, allow notifications in a supported browser and return to KOX. A dedicated browser service worker receives generic messages through Web Push. The browser requires permission and network access. No message text or decryption key is passed to the browser for these alerts. Reconnect after clearing browser data.
 
 Power mode reduces foreground checks to about every three seconds. It stops polling and pauses network activity when the app leaves the foreground. Enable it while online and wait for server disconnection before closing if browser alerts were linked. Pending changes are retried in the foreground. Alerts already sent to the browser may still arrive.
+
+## Local history in 2.8.3
+
+Ending a chat closes the server room. Open the original chat in the list to read the messages and downloaded attachments already on this Android device. A message removed by an admin stays marked as a local copy. The server cannot restore missed files or data cleared from the device. Download important attachments before the server deadline. To remove a closed conversation, open its settings and choose Remove local chat.
 
 ## Local data
 
@@ -48,7 +52,7 @@ Saved copies are independent of chat and server retention. Optional PIN (4 or mo
 
 JVM and Robolectric tests cover queued message ordering, power mode, encrypted file export, pairing validation, key agreement, authenticated messages, file rules, screen navigation, layouts, notification privacy and routing, PINs, date checks and encrypted local history. Rendered screens are in app/build/screens and use fictional sample messages. Tests do not contact production or emulate a physical phone’s hardware keystore. Validate battery behavior, large files, different screen sizes, accessibility and interrupted transfers on devices before distributing a release build.
 
-## Conversation controls in 2.8.2
+## Conversation controls in 2.8.3
 
 Tap the info icon or hold a message to see reactions, Reply, Save, Copy, sent time, available read times and more actions. Tap a highlighted reaction again to remove it. Saved bookmarks are separate from Save on a file card. Save writes a copy to the selected folder. Open with gives the chosen app temporary read access to a single attachment. That app can retain a copy.
 

@@ -33,7 +33,7 @@ fun MainActivity.room(s:J){
     if(locked)return
     clear("Chat");session=s;count=60;latest="";engine.focus=rid
     manager.cancel(rid,261)
-    val bar=row().pad(6,8).apply{background=shape(surface,0)}
+    val bar=row().pad(6,5).apply{background=shape(surface,0)}
     val peer=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")}?.str("id")?:""
     chatQuery=""
     bar.addView(action("ArrowLeft","Back to chats"){home(previousTab)})
@@ -43,9 +43,9 @@ fun MainActivity.room(s:J){
     }
     bar.addView(chatIdentity)
     val titles=col().pad(8,0)
-    chatTitle=label(s.title(),18,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+    chatTitle=label(s.title(),18,true).apply{pad(4,2);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
     titles.addView(chatTitle)
-    caption=label("Connecting…",12,false,sub);titles.addView(caption)
+    caption=label("Connecting…",13,false,sub).apply{pad(4,1);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};titles.addView(caption)
     titles.setOnClickListener{infoPage()}
     bar.addView(titles.flex())
     bar.addView(action("Search","Search messages"){searchMessages(s)})
@@ -157,8 +157,8 @@ fun MainActivity.refreshChat(){
         val others=room.arr("people").rows().filter{it.str("id")!=room.str("id")}
         val typing=others.firstOrNull{it.optBoolean("typing")}
         val online=others.count{it.optBoolean("online")}
-        caption?.text=when{
-            room.str("state")=="closed"->"Chat closed"
+        val statusText=when{
+            room.str("state")=="closed"->"Local history · Read only"
             room.optBoolean("offline")->"Reconnecting…"
             typing!=null->room.nameOf(typing.str("id"))+" is typing…"
             room.has("group")->"${others.size+1} members · $online online"
@@ -166,12 +166,13 @@ fun MainActivity.refreshChat(){
             others.isEmpty()->"Waiting for others"
             else->"Offline"
         }
-        caption?.setTextColor(if(typing!=null||online>0)highlight else sub)
+        if(caption?.text!=statusText)caption?.text=statusText
+        caption?.setTextColor(if(room.ready()&&(typing!=null||online>0))highlight else sub)
         val frame=requests!!
         val frameKey=listOf(room.str("code"),others.isEmpty(),room.str("pending"),room.str("pinned"),lines.firstOrNull{it.optLong("seq")==room.optLong("pinned")}?.preview())
         if(frame.tag!=frameKey){
         frame.tag=frameKey;frame.removeAllViews()
-        if(room.optBoolean("host")&&room.str("code").isNotBlank()&&others.isEmpty()){
+        if(room.ready()&&room.optBoolean("host")&&room.str("code").isNotBlank()&&others.isEmpty()){
             frame.addView(row().apply{
                 pad(12,4);background=glass(surface)
                 addView(label("Room code  "+room.str("code"),15,true,highlight).flex())
@@ -195,8 +196,9 @@ fun MainActivity.refreshChat(){
             .map{target.getChildAt(it)}.firstOrNull{it is LinearLayout&&it.bottom>oldY} else null
         val offset=anchor?.top?.minus(oldY)?:0
         val rows=Rows(target)
+        val animateNew=fresh&&target.childCount>0&&bottom&&wanted==0L&&prefs.optBoolean("motion",true)
         if(!room.ready()){
-            rows.put("state",room.str("state")){label(when(room.str("state")){"closed"->"Chat closed";"rejected"->"Request declined";else->"Waiting for approval"},22,true)}
+            rows.put("state",room.str("state")){label(when(room.str("state")){"closed"->"Saved on this device";"rejected"->"Request declined";else->"Waiting for approval"},22,true)}
             if(room.str("state")=="pending")rows.put("cancel"){button("Cancel request"){engine.change(key,"cancel"){home()}}}
         }
         if(lines.size==count)rows.put("more"){button("Earlier messages"){count+=60;refreshChat()}}
@@ -291,6 +293,7 @@ fun MainActivity.refreshChat(){
                 seq==0L->engine.progress[m.str("mid")]?:if(room.optBoolean("offline"))"Offline · retrying" else "Sending…"
                 else->(if(m.optLong("version")>0)"edited · " else "")+time
             }
+            if(m.optBoolean("serverRemoved"))add("Local copy · Removed from server",12,muted)
             footer(card,m,mine,read,stamp,muted,wide)
             card.setOnClickListener{
                 if(seq==0L)queueOptions(m)
@@ -299,6 +302,9 @@ fun MainActivity.refreshChat(){
             }
             card.setOnLongClickListener{if(seq==0L)queueOptions(m) else messageMenu(session,m);true}
             wrap.addView(card,WRAP,WRAP)
+            if(animateNew&&position==lines.size+jobs.size-1&&(seq==0L||!mine)){
+                card.alpha=.65f;card.animate().alpha(1f).setDuration(140).start()
+            }
             wrap
             }
             if(wanted>0&&seq==wanted)selected=rendered
@@ -332,7 +338,7 @@ fun MainActivity.messageMenu(s:J,m:J){
     val own=m.str("sender")==s.str("id")
     val actions=mutableListOf<Pair<String,()->Unit>>()
     fun add(title:String,fn:()->Unit){actions.add(title to fn)}
-    if(s.ready()){
+    if(s.ready()&&!m.optBoolean("serverRemoved")){
         add("Reply"){replyTo(m)}
         if(own&&!m.has("file")&&!m.has("poll"))add("Edit"){prompt("Edit message",m.str("text"),max=6500){t->
             if(t.isNotEmpty())engine.change(key,"edit",obj("seq" to seq,"version" to m.optLong("version"),"flags" to api.flags(t),"payload" to api.encode(s,obj("mid" to m.str("mid"),"text" to t).apply{if(m.has("reply"))put("reply",m.sub("reply"))})))
@@ -340,7 +346,7 @@ fun MainActivity.messageMenu(s:J,m:J){
         if(s.has("group")){
             val pinned=s.optLong("pinned")==seq
             if(s.optInt("rights") and 32!=0||s.optInt("policy") and 1024==0)add(if(pinned)"Unpin" else "Pin"){engine.change(key,"pin",obj("seq" to if(pinned)null else seq))}
-            if(s.optInt("rights") and 2!=0)add("Delete for everyone"){confirm("Delete message?","Remove this message from the group.","Delete"){engine.change(key,"moderate",obj("seq" to seq))}}
+            if(s.optInt("rights") and 2!=0)add("Remove from server"){confirm("Delete message?","Remove the server copy. Synced copies remain on devices.","Delete"){engine.change(key,"moderate",obj("seq" to seq))}}
         }
     }
     val marked=engine.saved.contains(m)

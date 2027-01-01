@@ -132,7 +132,10 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     private fun alert(s:J,kind:String,body:String){
         if(s.optBoolean("muted"))return
         val prefs=db.get("local","prefs")?:return
-        if(!enabled||(!power&&db.get("local","push")!=null&&!db.get("binding",s.str("rid"))?.str("stamp").isNullOrBlank()))return
+        if(!enabled&&power)return
+        val rid=s.str("rid")
+        if(!power&&s.optBoolean("mobileLinked")&&db.get("local","push")!=null&&
+            db.get("binding",rid)?.str("stamp").orEmpty() !in listOf("","pending"))return
         context.alert(prefs,kind,s.str("rid"),s.title(),body)
     }
     @Volatile private var rapidUntil=0L
@@ -170,16 +173,30 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         task({
             val s=db.get("rooms",rid)?:error("Chat unavailable")
             api.call(action,data,s)
-            if(action=="end"||action=="cancel")forget(rid) else sync(s)
+            when(action){
+                "end"->archive(s)
+                "cancel"->forget(rid)
+                else->sync(s)
+            }
         }){done()}
     }
+    fun archive(s:J){
+        val rid=s.str("rid")
+        s.put("state","closed").put("unread",0).put("pending",A()).put("code","")
+        s.remove("offline")
+        db.save(s)
+        db.remove("binding",rid);db.remove("notified",rid)
+        context.manager.cancel(rid,261)
+        emit("update",rid)
+    }
     fun forget(rid:String){
+        db.remove("notified",rid)
         AttachmentProvider.clear(rid)
         db.remove("binding",rid);db.remove("rooms",rid);db.remove("drafts",rid)
         saved.migrate()
         db.list("out").filter{it.str("rid")==rid}.forEach{db.remove("out",it.str("mid"))}
         db.list("acks").filter{it.str("rid")==rid}.forEach{db.remove("acks",rid+"/"+it.optLong("seq"))}
-        db.list(rid).filter{it.has("file")}.forEach{media.parts(it.str("file")).deleteRecursively()}
+        db.list(rid,Int.MAX_VALUE).filter{it.has("file")}.forEach{media.parts(it.str("file")).deleteRecursively()}
         db.clear(rid);db.dropCache()
         emit("update",rid)
     }
@@ -295,6 +312,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         for(a in items)db.remove("acks",rid+"/"+a.optLong("seq"))
     }
     fun download(s:J,m:J,to:Uri?=null,preview:Boolean=false,save:Boolean=false,external:Boolean=false){
+        if(!media.full(m)&&(!s.ready()||m.optBoolean("serverRemoved"))){emit("error","This attachment was not downloaded before server removal.");return}
         val file=id(m.getString("file"));val rid=s.str("rid")
         if(!active.add(file)){if(preview||external||save||to!=null)emit("error","Download already in progress. Try again when it finishes.");return}
         transfers.execute{
@@ -327,20 +345,20 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
             if(!d.has("file")||media.full(d))acknowledge(d)
 
             if(old==null&&(!enabled||focus!=rid)){
+                val category=if(d.has("file"))"files" else "messages"
                 s.put("unread",s.optInt("unread")+1)
-                alert(s,if(d.has("file"))"files" else "messages",d.preview())
+                if((db.get("notified",rid)?.optLong(category)?:0)<seq)alert(s,category,d.preview())
             }
         }
     }
-    private fun applyChange(s:J,x:J){
+    internal fun applyChange(s:J,x:J){
         val rid=s.str("rid");val seq=x.getLong("seq")
         val m=db.get(rid,seq.toString())?:return
         when(val kind=x.str("kind")){
             "delete"->{
-                saved.migrate()
-                if(m.has("file"))media.parts(m.str("file")).deleteRecursively()
-                db.remove(rid,seq.toString())
-                s.put("last",db.list(rid,1).firstOrNull()?.preview()?:"")
+                // A moderation event changes server availability, never local ownership.
+                m.put("serverRemoved",true)
+                db.message(rid,m)
                 return
             }
             "edit"->{
@@ -370,7 +388,17 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         try{
             val oldState=s.arr("people").rows().associate{it.str("id") to it.optBoolean("online")}
             val v=api.sync(s,activeRoom,activeRoom&&now()-typing<2300)
-            if(v.optInt("android")>282&&checked==0L){checked=now();emit("updateAvailable")}
+            if(v.has("mobileLinked")){
+                val linked=v.optBoolean("mobileLinked")
+                s.put("mobileLinked",linked)
+                if(!linked&&s.str("state")!="rejected"&&db.get("local","push")!=null){
+                    val stamp=db.get("binding",rid)?.str("stamp").orEmpty()
+                    if(stamp!=""&&stamp!="pending"){
+                        db.remove("binding",rid);dirty.set(true)
+                    }
+                }
+            }
+            if(v.optInt("android")>283&&checked==0L){checked=now();emit("updateAvailable")}
             if(s.optBoolean("onlineAlerts")&&!s.optBoolean("muted")&&!activeRoom){
                 val person=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")&&it.optBoolean("online")&&oldState[it.str("id")]==false}
                 if(person!=null)alert(s,"online",s.nameOf(person.str("id"))+" is online")
@@ -415,7 +443,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
                 }else if(wasPending&&s.str("state")=="rejected")alert(s,"requests","Your request was declined")
             }
         }catch(e:Exception){
-            if(e is ApiError&&e.status==410)s.put("state","closed")
+            if(e is ApiError&&e.status==410){archive(s);return}
             else s.put("offline",true)
             if(s.toString()!=original){db.save(s);emit("update",rid)}
         }
@@ -426,9 +454,9 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         lastCycle=start
         kick()
         runCatching{
-            val list=db.list("rooms").filter{it.str("state") !in listOf("rejected","closed")}
+            val list=db.roomsForPolling()
             if(tick%12==0)syncBindings()
-            list.firstOrNull{it.str("rid")==focus}?.let{if(enabled)sync(it)}
+            list.firstOrNull{it.str("rid")==focus}?.let{if(enabled)sync(it.copyJson())}
             val other=list.filter{it.str("rid")!=focus}
             if(other.isNotEmpty()&&enabled){
                 val next=other[position.mod(other.size)]
@@ -443,7 +471,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
                     val exited=updates.arr("exited")
                     for(i in 0 until exited.length())batch.getOrNull(exited.optInt(i))?.let{refresh.add(it)}
                 }
-                for(s in refresh)if(enabled)sync(s)
+                for(s in refresh)if(enabled)sync(s.copyJson())
             }
             if(enabled&&tick++%2==0)confirm()
         }

@@ -126,11 +126,12 @@ fun MainActivity.sheet(title:String,items:List<Pair<String,()->Unit>>){
 }
 fun MainActivity.homeHeader(tab:String){
     root.addView(row().apply{
-        pad(16,8)
+        pad(14,8)
         if(tab=="Chats")addView(logo(38))
-        addView(label(if(tab=="Chats")"KOX Chat" else tab,24,true).pad(if(tab=="Chats")10 else 3,4).flex())
+        addView(label(if(tab=="Chats")"KOX Chat" else tab,if(tab=="Chats")21 else 24,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}.pad(if(tab=="Chats")10 else 3,4).flex())
         if(tab=="Chats"){
             if(resources.configuration.screenWidthDp>=360)addView(action("Heart","Donate",c=rose){donatePage()})
+            if(resources.configuration.screenWidthDp>=384)addView(action(if(allowed()&&prefs.optBoolean("notify"))"Bell" else "BellOff","Notifications"){alertsPage()})
             addView(action("Menu","Explore features"){featureGuide()})
             addView(action("QrCode","Share KOX"){sharePage()})
         }

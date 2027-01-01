@@ -13,7 +13,19 @@ class Store(context:Context, private val testKey:SecretKey?=null):SQLiteOpenHelp
     private val recent=object:android.util.LruCache<String,Pair<ByteArray,String>>(2048*1024){
         override fun sizeOf(key:String,value:Pair<ByteArray,String>)=value.first.size+value.second.length*2
     }
-    fun dropCache(){recent.evictAll()}
+    private val changes=java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var roomSnapshot:Pair<Long,List<J>>?=null
+    private fun modified(bucket:String){
+        if(bucket=="rooms"){changes.incrementAndGet();roomSnapshot=null}
+    }
+    fun roomsForPolling():List<J>{
+        val rev=changes.get()
+        roomSnapshot?.takeIf{it.first==rev}?.let{return it.second}
+        val rooms=list("rooms",Int.MAX_VALUE).filter{it.ready()||it.str("state")=="pending"}
+        if(changes.get()==rev)roomSnapshot=rev to rooms
+        return rooms
+    }
+    fun dropCache(){roomSnapshot=null;recent.evictAll()}
     fun commitSent(rid:String,mid:String,d:J){
         val sql=writableDatabase
         sql.beginTransactionNonExclusive()
@@ -47,6 +59,7 @@ class Store(context:Context, private val testKey:SecretKey?=null):SQLiteOpenHelp
         val plain=v.toString()
         val payload=c.iv+c.doFinal(plain.bytes())
         writableDatabase.execSQL("INSERT OR REPLACE INTO records VALUES (?,?,?,?)",arrayOf(bucket,k,stamp,payload))
+        modified(bucket)
         if(bucket!="local"&&payload.size<260000)recent.put("$bucket/$k",payload to plain)
     }
     private fun read(bucket:String,k:String,b:ByteArray):J{
@@ -67,9 +80,9 @@ class Store(context:Context, private val testKey:SecretKey?=null):SQLiteOpenHelp
         while(it.moveToNext())out.add(read(bucket,it.getString(0),it.getBlob(1)))
         out
     }
-    fun remove(bucket:String,k:String){recent.remove("$bucket/$k");writableDatabase.delete("records","bucket=? AND k=?",arrayOf(bucket,k))}
-    fun clear(bucket:String){dropCache();writableDatabase.delete("records","bucket=?",arrayOf(bucket))}
-    fun reset(){dropCache();writableDatabase.delete("records",null,null)}
+    fun remove(bucket:String,k:String){recent.remove("$bucket/$k");writableDatabase.delete("records","bucket=? AND k=?",arrayOf(bucket,k));modified(bucket)}
+    fun clear(bucket:String){modified(bucket);dropCache();writableDatabase.delete("records","bucket=?",arrayOf(bucket))}
+    fun reset(){modified("rooms");dropCache();writableDatabase.delete("records",null,null)}
     fun device()=get("local","device")?:obj("token" to Keys.bytes(32).hex(),"key" to Keys.bytes(32).b64()).also{put("local","device",it)}
     fun sessions()=A(list("rooms").map{it.str("token")})
     fun save(s:J){put("rooms",s.getString("rid"),s,s.optLong("updated"))}

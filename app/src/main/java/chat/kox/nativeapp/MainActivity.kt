@@ -129,8 +129,10 @@ class MainActivity:Activity(){
         if(!locked&&lastLeave!=0L&&prefs.protected()&&!auth&&SystemClock.elapsedRealtime()-lastLeave>=prefs.optInt("delay")*1000L)lock()
         lastLeave=0
         engine.visible=true;engine.enabled=!locked
+        configureChecks(prefs)
         if(hasResumed){
             if(screen=="Chat"){engine.focus=rid;refreshChat();manager.cancel(rid,261)}
+            else if(screen=="Notifications")alertsPage()
             else if(listBox!=null)refreshList()
         }
         hasResumed=true
@@ -153,7 +155,7 @@ class MainActivity:Activity(){
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
         super.onRequestPermissionsResult(code,permissions,results)
         if(code==12){
-            prefs.put("notify",allowed());savePrefs();setupAlerts(allowed());engine.rebind()
+            prefs.put("notify",allowed());savePrefs();setupAlerts(allowed());configureChecks(prefs);engine.rebind()
             if(!allowed())toast("Notifications are disabled in Android settings")
             if(screen=="Notifications")alertsPage()
         }
@@ -326,13 +328,20 @@ class MainActivity:Activity(){
         root.addView(col().pad(16,6).apply{addView(search)})
         search.watch{query=it;refreshList()}
         if(tab=="Chats"||tab=="History"){
-            val filters=row().pad(16,6)
+            val filters=row().pad(13,2)
             fun paint(){
                 filters.removeAllViews()
                 for(t in if(tab=="History")listOf("Recent","Drafts","Hidden") else listOf("All","Unread","Direct","Groups")){
                     filters.addView(button(t,t==filter){if(t!=filter){filter=t;paint();refreshList()}}.apply{
-                        textSize=13f;minHeight=dp(39);pad(4,8)
-                        if(t!=filter){background=shape(0);setTextColor(sub)}
+                        textSize=14f;minHeight=dp(44);pad(3,9);isSelected=t==filter
+                        setTextColor(if(isSelected)highlight else sub)
+                        val line=shape(if(isSelected)highlight else Color.TRANSPARENT,4)
+                        line.setBounds(0,0,dp(31),dp(3))
+                        setCompoundDrawables(null,null,null,line);compoundDrawablePadding=dp(7)
+                        background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x21AAAAFF),shape(0,18),null)
+                        if(isSelected&&prefs.optBoolean("motion",true)&&filters.isAttachedToWindow){
+                            alpha=.68f;animate().alpha(1f).setDuration(125).start()
+                        }
                     }.flex())
                 }
             }
@@ -346,7 +355,7 @@ class MainActivity:Activity(){
                 setPadding(0,0,0,dp(86))
             },MATCH,MATCH)
             val plus=action("Plus","Start or join a chat",true){startMenu()}.apply{
-                pad(15);background=glass(accent,23);elevation=dp(8).toFloat()
+                pad(15);background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x40ffffff),glass(accent,30),null);elevation=dp(8).toFloat()
 
             }
             host.addView(plus,FrameLayout.LayoutParams(dp(58),dp(58),Gravity.END or Gravity.BOTTOM).apply{
@@ -383,7 +392,7 @@ class MainActivity:Activity(){
                 val title=s.title()
                 val unread=s.optInt("unread")
                 val second=if(saved)"Saved message" else when(s.str("state")){
-                    "pending"->"Waiting for approval";"rejected"->"Request declined";"closed"->"Chat closed"
+                    "pending"->"Waiting for approval";"rejected"->"Request declined";"closed"->"Local history · Read only"
                     else->when{
                         s.arr("pending").length()>0->"Join request"
                         s.arr("people").rows().any{it.str("id")!=s.str("id")&&it.optBoolean("typing")}->"Typing…"
@@ -394,14 +403,21 @@ class MainActivity:Activity(){
                 }
                 val peer=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")}?.str("id")?:""
                 val photo=s.sub("group").str("photo",s.sub("photos").str(peer))
-                rows.put(s.str("rid"),listOf(title,second,unread,photo,s.optLong("updated"),s.optBoolean("muted"),f,s.str("state"),s.str("code"),s.optLong("activity"),s.optLong("after"),s.optInt("rights"))){
+                val online=s.ready()&&!s.has("group")&&!s.optBoolean("offline")&&s.arr("people").rows().any{it.str("id")!=s.str("id")&&it.optBoolean("online")}
+                rows.put(s.str("rid"),listOf(online,title,second,unread,photo,s.optLong("updated"),s.optBoolean("muted"),f,s.str("state"),s.str("code"),s.optLong("activity"),s.optLong("after"),s.optInt("rights"))){
                   row().apply{
                     layoutParams=LinearLayout.LayoutParams(MATCH,WRAP)
-                    pad(4,10);background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x22AAAAFF),shape(0,15),null)
-                    addView(avatar(title,photo))
+                    pad(4,8);background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x22AAAAFF),shape(0,15),null)
+                    addView(FrameLayout(this@MainActivity).apply{
+                        addView(avatar(title,photo,51),dp(51),dp(51))
+                        if(online)addView(View(this@MainActivity).apply{
+                            contentDescription="Online"
+                            background=shape(0xff42d7ad.toInt(),8).apply{setStroke(dp(2),surface)}
+                        },FrameLayout.LayoutParams(dp(14),dp(14),Gravity.END or Gravity.BOTTOM))
+                    })
                     addView(col().pad(11,0).apply{
-                        addView(label(title,17,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
-                        addView(label(second,14,false,if(second=="Typing…")highlight else sub).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+                        addView(label(title,17,true).apply{pad(4,3);maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+                        addView(label(second,14,false,if(second=="Typing…")highlight else sub).apply{pad(4,3);maxLines=1;ellipsize=TextUtils.TruncateAt.END})
                     }.flex())
                     addView(col().apply{
                         gravity=Gravity.END

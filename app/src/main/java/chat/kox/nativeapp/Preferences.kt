@@ -60,7 +60,7 @@ fun MainActivity.settingsPage(){
     entry(second,"Menu","Explore features","Find tools and shortcuts"){featureGuide()}
     entry(second,"Info","About, privacy and terms",tint=blue){about()}
     entry(second,"Database","Data controls",tint=rose){dataPage()}
-    box.gap(12);hint(box,"KOX Chat 2.8.2   ·   Native Android");box.gap(12)
+    box.gap(12);hint(box,"KOX Chat 2.8.3   ·   Native Android");box.gap(12)
     tabs()
 }
 fun MainActivity.appearance(){
@@ -186,11 +186,11 @@ fun MainActivity.powerPage(){
     val power=prefs.optBoolean("power")
     val info=label("",14,false,sub).pad(6,12)
     fun explain(v:Boolean){
-        info.text=if(v)"On · No background sync. Stay online until server alerts are disconnected. Messages arrive when you reopen KOX." else "Off · Check every second while open. Optional browser alerts can reach you after you close KOX."
+        info.text=if(v)"On · No background sync. Stay online until server alerts are disconnected. Messages arrive when you reopen KOX." else "Off · Live updates while open. Manage private background checks and faster browser alerts in Notifications."
     }
     explain(power)
     box.addView(toggle("Power mode",power){v->
-        engine.power=v;prefs.put("power",v);savePrefs()
+        engine.power=v;prefs.put("power",v);savePrefs();configureChecks(prefs)
         if(v){manager.cancelAll();db.remove("local","pair")}
         engine.rebind();explain(v)
     })
@@ -201,20 +201,42 @@ fun MainActivity.powerPage(){
 fun MainActivity.alertsPage(){
     val box=page("Notifications")
     val on=allowed()&&prefs.optBoolean("notify")
-    box.addView(toggle("Allow notifications",on){v->
+    val blocked=manager.notificationChannels.filter{it.importance==NotificationManager.IMPORTANCE_NONE}
+    val card=panel(box)
+    card.addView(row().pad(11,10).apply{
+        val tone=if(on)highlight else sub
+        addView(artIcon(if(on)"BellRing" else "BellOff",46,tone).apply{pad(10);background=shape((tone and 0xffffff) or 0x24000000,23)})
+        addView(col().pad(12,0).apply{
+            addView(label(if(on)"Notifications on" else "Notifications off",18,true).pad(0,2))
+            addView(label(when{
+                !on->"Allow alerts to hear about new chats."
+                prefs.optBoolean("power")->"Power mode · While open only"
+                db.get("local","push")!=null->"Browser paired · Private alerts"
+                prefs.checkAlerts()->"Android checks for missed messages"
+                else->"While KOX is open"
+            },13,false,sub).pad(0,3))
+        }.flex())
+    })
+    card.addView(toggle("Allow notifications",on){v->
         if(v&&!allowed()){
             if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),12)
             else launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
         }else{
-            prefs.put("notify",v);savePrefs();setupAlerts(v);engine.rebind();alertsPage()
+            prefs.put("notify",v);savePrefs();setupAlerts(v);configureChecks(prefs);engine.rebind();alertsPage()
         }
     })
-    section(box,"Server alerts")
+    for(ch in blocked)entry(box,"BellOff",ch.name.toString()+" blocked","Change this channel in Android settings",rose){
+        launch(Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName)
+            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,ch.id))
+    }
+    section(box,"When KOX is closed")
     val linked=db.get("local","push")!=null
     if(prefs.optBoolean("power"))entry(box,"Zap","Paused by Power mode","Checks run only while KOX is open"){powerPage()}
     else if(!on)hint(box,"Allow notifications to set up delivery.")
     else{
-        hint(box,"When KOX is closed, your browser can show private alerts from the server. Allow notifications there too. These alerts never include message text.")
+        option(box,"Check for missed alerts","backgroundAlerts",true){configureChecks(prefs);alertsPage()}
+        hint(box,"Android schedules private checks about every 15 minutes or later. No files are downloaded. For faster alerts, pair your browser once and allow notifications there.")
         entry(box,"BellRing",if(linked)"Browser linked · pair again" else "Connect server alerts","Opens a one-time browser setup"){
             val n=Keys.bytes(32).hex()
             db.put("local","pair",obj("nonce" to n,"until" to now()+300000))
@@ -228,8 +250,7 @@ fun MainActivity.alertsPage(){
         option(box,"App message previews","preview")
         hint(box,"Locking KOX hides previews. You can mute individual rooms in chat settings.")
         box.addView(button("Send test notification"){
-            alert(prefs,"messages","","KOX Chat","Test notification received")
-            if(!prefs.optBoolean("messages",true))toast("Message alerts are disabled")
+            if(!alert(prefs,"messages","","KOX Chat","Test notification received"))toast("Enable Messages and its Android notification channel")
         })
     }
     entry(box,"Bell","Android notification settings"){launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}
@@ -271,7 +292,7 @@ fun MainActivity.sharePage(){
 }
 fun MainActivity.about(){
     val box=page("About KOX Chat")
-    box.addView(logo(70));box.addView(label("KOX Chat 2.8.2",22,true))
+    box.addView(logo(70));box.addView(label("KOX Chat 2.8.3",22,true))
     hint(box,"Native Android edition. Share a code to start an approval-only private chat or a group of up to 200 people.")
     section(box,"Privacy policy")
     hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. Room codes do not reveal your name or photo. Approved members can see your chat profile. Join requests share your name and birth date with the owner.")

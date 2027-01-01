@@ -30,6 +30,16 @@ fun MainActivity.infoPage(){
         }
         entry(box,k,t,tint=if(k=="Trash2")rose else highlight,fn=f)
     }
+    if(s.str("state")=="closed"){
+        section("Saved on this device")
+        hint(box,"This chat has ended. Messages and downloaded files stay here until you remove them.")
+        entry(box,"Trash2","Remove local chat","This device only",rose){
+            confirm("Remove this local chat?","Permanently remove messages and files from this device. Saved messages stay separate.","Remove"){
+                engine.task({engine.forget(key)}){drafts.remove(key);home()}
+            }
+        }
+        return
+    }
     fun prefsRow(t:String,k:String,name:String){
         box.addView(toggle(t,s.optBoolean(k,k=="reads")){engine.change(key,"preferences",obj("name" to name,"enabled" to it))});box.gap(5)
     }
@@ -152,11 +162,11 @@ fun MainActivity.infoPage(){
             if(actions.isNotEmpty())addView(action("EllipsisVertical","Manage $name"){options(name,actions)})
         })
     }
-    if(owner){
+    if(owner&&s.ready()){
         section("Room data")
-        item("End chat permanently"){
-            confirm("End chat for everyone?","This removes the room and server history and clears your local chat. Other members may have saved their own copies.","End chat"){
-                engine.change(key,"end"){drafts.remove(key);home()}
+        item("End chat on server"){
+            confirm("End chat for everyone?","This ends access and deletes server history. Local messages and downloaded files stay on each device. Download any missing files first.","End chat"){
+                engine.change(key,"end"){home()}
             }
         }
     }

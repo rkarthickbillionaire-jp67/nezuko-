@@ -193,4 +193,61 @@ class ActivityTest {
             assertEquals(1,db.list("out").size)
         }finally{engine.close();db.close()}
     }
+    @Test fun serverRemovalKeepsLocalHistoryAndFiles(){
+        val context=RuntimeEnvironment.getApplication()
+        val master=SecretKeySpec(Keys.bytes(32),"AES")
+        val rid=uuid();val file=uuid();val key=Keys.bytes(32);val me=uuid()
+        val s=obj("rid" to rid,"id" to me,"raw" to key.b64(),"state" to "host","code" to "AB12345")
+        val data="Encrypted note".bytes()
+        val note=obj("rid" to rid,"seq" to 1,"sender" to me,"text" to "Local only")
+        val attachment=obj("rid" to rid,"seq" to 2,"sender" to uuid(),"file" to file,"name" to "notes.txt","size" to data.size)
+        Store(context,master).use{db->
+            val e=Engine(context,db)
+            db.save(s);db.message(rid,note);db.message(rid,attachment)
+            assertEquals(1,db.roomsForPolling().size)
+            assertSame(db.roomsForPolling(),db.roomsForPolling())
+            val dir=e.media.parts(file);dir.mkdirs()
+            dir.resolve("0").writeBytes(Keys.crypt(key,"file:$file:0",data,true))
+            dir.resolve("done").createNewFile()
+            e.applyChange(s,obj("kind" to "delete","seq" to 2))
+            assertTrue(db.get(rid,"2")!!.optBoolean("serverRemoved"))
+            e.archive(s)
+            assertTrue(db.roomsForPolling().isEmpty())
+            e.close()
+        }
+        Store(context,master).use{db->
+            val e=Engine(context,db)
+            val local=db.get("rooms",rid)!!
+            assertEquals("closed",local.str("state"))
+            assertEquals("Local only",db.get(rid,"1")!!.str("text"))
+            assertArrayEquals(data,e.media.preview(local,db.get(rid,"2")!!))
+            e.hideMessage(rid,2);assertNull(db.get(rid,"2"));assertFalse(e.media.full(attachment))
+            assertNotNull(db.get(rid,"1"))
+            e.forget(rid);assertTrue(db.list(rid).isEmpty())
+            e.close()
+        }
+    }
+    @Test fun privateAlertChecksHonorPowerAndDedupe(){
+        val app=RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val p=obj("notify" to true)
+        val s=obj("state" to "accepted","rid" to uuid(),"after" to 2,"token" to "token","raw" to "secret")
+        val r=obj("rid" to s.str("rid"),"messages" to 5,"files" to 6)
+        assertFalse(alertBatch(listOf(s)).toString().contains("secret"))
+        assertEquals("files",freshAlert(s,r,J(),p)?.first)
+        assertEquals("messages",freshAlert(s,r,J(),p.put("files",false))?.first)
+        assertNull(freshAlert(s,r,obj("messages" to 5),p))
+        assertNull(freshAlert(s,r.put("linked",true),J(),p))
+        r.put("linked",false)
+        assertNull(freshAlert(s.put("muted",true),r,J(),p))
+        s.put("muted",false)
+        val jobs=app.getSystemService(android.app.job.JobScheduler::class.java)
+        app.configureChecks(p)
+        assertNotNull(jobs.getPendingJob(ALERT_JOB))
+        app.configureChecks(p.put("power",true))
+        assertNull(jobs.getPendingJob(ALERT_JOB))
+        assertNull(freshAlert(s,r,J(),p))
+        app.configureChecks(p.put("power",false).put("backgroundAlerts",false))
+        assertNull(jobs.getPendingJob(ALERT_JOB))
+    }
 }

@@ -2,9 +2,11 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application android:name=".Kox" android:label="KOX Chat" android:allowBackup="false"
         android:theme="@style/Kox" android:icon="@drawable/brand"
         android:usesCleartextTraffic="false" android:allowNativeHeapPointerTagging="true">
+        <service android:name=".BackgroundAlerts" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <provider android:name=".AttachmentProvider" android:authorities="chat.kox.mobile.attachments" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:launchMode="singleTop" android:exported="true"
           android:configChanges="uiMode|screenSize|orientation|keyboardHidden" android:windowSoftInputMode="adjustResize">

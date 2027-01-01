@@ -72,7 +72,7 @@ fun MainActivity.fileCard(card:LinearLayout,s:J,m:J,max:Int,fg:Int,muted:Int,cac
         addView(artIcon(icon,40,c).apply{pad(9);background=shape(tone,12)})
         addView(col().pad(7,0).apply{
             addView(label(safe(m.str("name")),15,true,fg).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.MIDDLE;pad(0,2)},MATCH,WRAP)
-            val state=if(!sent)"" else if(cached)" · Saved on device" else " · Tap to download"
+            val state=if(!sent)"" else if(cached)" · Saved on device" else if(!s.ready()||m.optBoolean("serverRemoved"))" · Not downloaded" else " · Tap to download"
             addView(label(android.text.format.Formatter.formatShortFileSize(this@fileCard,m.optLong("size"))+state,12,false,muted).pad(0,2))
         }.flex())
     },width,WRAP)
@@ -83,6 +83,7 @@ fun MainActivity.fileCard(card:LinearLayout,s:J,m:J,max:Int,fg:Int,muted:Int,cac
         },width,dp(10))
         return
     }
+    if(!cached&&(!s.ready()||m.optBoolean("serverRemoved")))return
     val actions=row()
     val stacked=width<dp(280)||resources.configuration.fontScale>1.10f
     fun item(k:String,t:String,fn:()->Unit){
@@ -134,7 +135,7 @@ fun MainActivity.footer(card:LinearLayout,m:J,mine:Boolean,read:Boolean,stamp:St
     bar.addView(time)
     if(seq>0){
         icon(if(m.optBoolean("star"))"BookmarkCheck" else "Bookmark",if(m.optBoolean("star"))"Remove bookmark" else "Save message"){bookmark(session,m)}
-        if(session.ready())icon("Reply","Reply"){replyTo(m)}
+        if(session.ready()&&!m.optBoolean("serverRemoved"))icon("Reply","Reply"){replyTo(m)}
     }
     bar.contentDescription=state
     card.addView(bar,LinearLayout.LayoutParams(if(wide>0)wide else WRAP,WRAP).apply{gravity=Gravity.END})
@@ -166,7 +167,7 @@ fun MainActivity.messageSheet(s:J,m:J,actions:List<Pair<String,()->Unit>>){
             if(isReply)"Reply" else if(name=="Save message")"Save" else "Unsave",ink,base,true){dialog.dismiss();fn()}.flex())
     }
     box.gap(10);box.addView(shortcuts,MATCH,WRAP)
-    if(s.ready()){
+    if(s.ready()&&!m.optBoolean("serverRemoved")){
         box.gap(10)
         box.addView(row().pad(2,4).apply{
             background=shape(base,18)
@@ -213,7 +214,7 @@ fun MainActivity.messageSheet(s:J,m:J,actions:List<Pair<String,()->Unit>>){
             })
         }
     }
-    if(own){
+    if(own&&s.ready()&&!m.optBoolean("serverRemoved")){
         val seq=m.getLong("seq")
         showReaders(s.arr("people").rows().filter{it.str("id")!=s.str("id")}.map{obj("id" to it.str("id"),"seen" to (it.optLong("seen")>=seq))})
         if(s.ready())engine.receipts(s,seq){readers->if(activeSheet===dialog&&dialog.isShowing&&readers!=null)showReaders(readers)}
