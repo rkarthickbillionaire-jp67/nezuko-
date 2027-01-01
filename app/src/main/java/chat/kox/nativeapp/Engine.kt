@@ -53,6 +53,14 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
             main.post{if(event===current&&visible)done(result) else emit("unlockCancelled")}
         }
     }
+    private val vaultWorker=Executors.newSingleThreadExecutor()
+    fun saveWork(work:()->Boolean,done:(Boolean)->Unit){
+        val current=event
+        vaultWorker.execute{
+            val result=runCatching{work()}.getOrDefault(false)
+            main.post{if(event===current&&current!=null)done(result)}
+        }
+    }
     private val reader=Executors.newSingleThreadExecutor()
     fun <T> read(work:()->T,done:(T)->Unit){
         val current=event
@@ -134,7 +142,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         val prefs=db.get("local","prefs")?:return
         if(!enabled&&power)return
         val rid=s.str("rid")
-        if(!power&&s.optBoolean("mobileLinked")&&db.get("local","push")!=null&&
+        if(!enabled&&!power&&s.optBoolean("mobileLinked")&&db.get("local","push")!=null&&
             db.get("binding",rid)?.str("stamp").orEmpty() !in listOf("","pending"))return
         context.alert(prefs,kind,s.str("rid"),s.title(),body)
     }
@@ -398,7 +406,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
                     }
                 }
             }
-            if(v.optInt("android")>283&&checked==0L){checked=now();emit("updateAvailable")}
+            if(v.optInt("android")>284&&checked==0L){checked=now();emit("updateAvailable")}
             if(s.optBoolean("onlineAlerts")&&!s.optBoolean("muted")&&!activeRoom){
                 val person=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")&&it.optBoolean("online")&&oldState[it.str("id")]==false}
                 if(person!=null)alert(s,"online",s.nameOf(person.str("id"))+" is online")
@@ -478,7 +486,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
     }
     fun close(){
         enabled=false;event=null
-        listOf(receiptWorker,serial,reader,transfers,sender,writes,binding,unlocking).forEach{it.shutdownNow()}
+        listOf(vaultWorker,receiptWorker,serial,reader,transfers,sender,writes,binding,unlocking).forEach{it.shutdownNow()}
         media.close()
     }
 }

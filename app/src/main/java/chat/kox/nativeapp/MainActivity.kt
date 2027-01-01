@@ -70,6 +70,7 @@ class MainActivity:Activity(){
     var requests:LinearLayout?=null
     var reply:J?=null
     var exportRef:String?=null
+    var savedDownload:J?=null
     var pendingFile:J?=null
     var fileRoom:J?=null
     var imageAction:((String)->Unit)?=null
@@ -144,7 +145,7 @@ class MainActivity:Activity(){
         promptSignal?.cancel();promptSignal=null
         if(engine.saved.protected()){
             engine.saved.lock()
-            if(screen=="Saved"&&!locked&&!isFinishing)home("Saved")
+            if(screen in listOf("Saved","Saved preview")&&!locked&&!isFinishing)home("Saved")
         }
         if(prefs.protected()&&!locked&&!auth&&!isFinishing){
             lastLeave=SystemClock.elapsedRealtime()
@@ -264,11 +265,11 @@ class MainActivity:Activity(){
         currentFocus?.let{getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
         activeSheet?.dismiss();screenDialog?.dismiss();screenDialog=null;backAction=null
         promptSignal?.cancel();promptSignal=null
-        if(screen=="Saved"&&dest!="Saved")engine.saved.lock()
+        if(screen in listOf("Saved","Saved preview")&&dest !in listOf("Saved","Saved preview"))engine.saved.lock()
         if(dest in listOf("Saved","History","Chats"))previousTab=dest
         chatRead++;chatIdentity=null;chatTitle=null;unreadJump=null
         screen=dest;changed++;engine.focus="";engine.typing=0L
-        if(dest=="Saved")window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if(dest in listOf("Saved","Saved preview"))window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else screenProtection()
         root.removeAllViews();root.gravity=Gravity.TOP
         listBox=null;editor=null;timeline=null;log=null;notice=null;caption=null;requests=null;quoted=null;reply=null
@@ -379,7 +380,7 @@ class MainActivity:Activity(){
             }
         }){items->
             if(box!==listBox||changed!=ticket)return@read
-            if(saved||items.isEmpty())box.removeAllViews()
+            if(items.isEmpty())box.removeAllViews()
             if(items.isEmpty()){
                 emptyInbox(box,saved,q,f)
                 return@read
@@ -387,7 +388,14 @@ class MainActivity:Activity(){
             box.gravity=Gravity.TOP
             val rows=Rows(box)
             if(screen=="History")rows.put("history"){label("Hold a chat to hide it or restore it to your inbox.",13,false,sub).pad(6,9)}
-            if(saved){items.forEach{savedItem(box,it)};return@read}
+            if(saved){
+                if(engine.saved.locked())return@read
+                for(m in items)rows.put(m.str("ref"),m.optLong("saved")){
+                    col().apply{savedItem(this,m)}
+                }
+                rows.finish()
+                return@read
+            }
             for(s in items){
                 val title=s.title()
                 val unread=s.optInt("unread")

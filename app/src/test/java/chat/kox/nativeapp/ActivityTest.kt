@@ -250,4 +250,55 @@ class ActivityTest {
         app.configureChecks(p.put("power",false).put("backgroundAlerts",false))
         assertNull(jobs.getPendingJob(ALERT_JOB))
     }
+    @Test fun privateOneTapCopiesSurviveRoomDeletion(){
+        val ctx=RuntimeEnvironment.getApplication()
+        val key=Keys.bytes(32);val rid=uuid();val file=uuid()
+        val s=obj("rid" to rid,"raw" to key.b64(),"id" to uuid(),"code" to "AB12345")
+        val data="Offline note".bytes()
+        val m=obj("rid" to rid,"seq" to 1,"file" to file,"name" to "notes.txt","size" to data.size)
+        Store(ctx,SecretKeySpec(Keys.bytes(32),"AES")).use{db->
+            val media=Media(ctx,Api());val box=SavedBox(db,media)
+            val dir=media.parts(file);dir.mkdirs()
+            dir.resolve("0").writeBytes(Keys.crypt(key,"file:$file:0",data,true))
+            dir.resolve("done").createNewFile()
+            box.password("0420")
+            assertFalse(box.requiresUnlock())
+            box.save(s,m)
+            assertTrue(box.locked())
+            assertTrue(runCatching{box.entries()}.isFailure)
+            dir.deleteRecursively()
+            box.unlock("0420")
+            val item=box.entries().single()
+            assertArrayEquals(data,box.preview(item))
+            val share=AttachmentProvider.savedIntent(box,item,true)
+            assertEquals(android.content.Intent.ACTION_SEND,share.action)
+            assertEquals("content",share.clipData!!.getItemAt(0).uri.scheme)
+            assertEquals(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,share.flags)
+            box.requireForSave(true);box.lock()
+            assertTrue(runCatching{box.save(s,obj("rid" to rid,"seq" to 3,"text" to "test"))}.isFailure)
+            box.unlock("0420");box.removeLock()
+            assertFalse(box.protected())
+            assertArrayEquals(data,box.preview(box.entries().single()))
+            val out=java.io.ByteArrayOutputStream()
+            box.export(out)
+            assertTrue(out.size()>data.size)
+            box.remove(item.str("ref"));assertTrue(box.entries().isEmpty())
+        }
+    }
+    @Test fun privateSessionIsOptInAndStops(){
+        val app=RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val ctrl=Robolectric.buildService(LiveAlerts::class.java).create()
+        val service=ctrl.get()
+        try{
+            org.robolectric.util.ReflectionHelpers.setField(app.shared.db,"testKey",SecretKeySpec(Keys.bytes(32),"AES"))
+            app.shared.db.put("local","prefs",obj("notify" to true))
+            assertFalse(LiveAlerts.active)
+            assertEquals(android.app.Service.START_NOT_STICKY,service.onStartCommand(android.content.Intent(),0,1))
+            assertTrue(LiveAlerts.active)
+            service.onStartCommand(android.content.Intent("stop"),0,2)
+            assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
+        }finally{ctrl.destroy()}
+        assertFalse(LiveAlerts.active)
+    }
 }

@@ -51,7 +51,8 @@ fun MainActivity.settingsPage(){
     entry(first,"Bell","Notifications","Categories, sounds and server alerts",blue){alertsPage()}
     entry(first,"Zap","Power mode",if(prefs.optBoolean("power"))"On · foreground only" else "Off · manage background activity",teal){powerPage()}
     entry(first,"HardDrive","Files & storage","Downloads and local media",rose){storage()}
-    entry(first,"Bookmark","Saved messages","Your private bookmarks"){home("Saved")}
+    entry(first,"Bookmark","Saved messages","View files, messages and ZIP exports"){home("Saved")}
+    entry(first,"LockKeyhole","Saved settings","PIN, biometrics and one-tap saving"){withSaved{savedOptions()}}
     section(box,"KOX Chat")
     val second=panel(box)
     entry(second,"Heart","Donate","Support KOX Chat with UPI",rose){donatePage()}
@@ -60,7 +61,7 @@ fun MainActivity.settingsPage(){
     entry(second,"Menu","Explore features","Find tools and shortcuts"){featureGuide()}
     entry(second,"Info","About, privacy and terms",tint=blue){about()}
     entry(second,"Database","Data controls",tint=rose){dataPage()}
-    box.gap(12);hint(box,"KOX Chat 2.8.3   ·   Native Android");box.gap(12)
+    box.gap(12);hint(box,"KOX Chat 2.8.4   ·   Native Android");box.gap(12)
     tabs()
 }
 fun MainActivity.appearance(){
@@ -211,6 +212,7 @@ fun MainActivity.alertsPage(){
             addView(label(when{
                 !on->"Allow alerts to hear about new chats."
                 prefs.optBoolean("power")->"Power mode · While open only"
+                LiveAlerts.active->"Live alerts · Private background checks"
                 db.get("local","push")!=null->"Browser paired · Private alerts"
                 prefs.checkAlerts()->"Android checks for missed messages"
                 else->"While KOX is open"
@@ -219,7 +221,10 @@ fun MainActivity.alertsPage(){
     })
     card.addView(toggle("Allow notifications",on){v->
         if(v&&!allowed()){
-            if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),12)
+            if(Build.VERSION.SDK_INT>=33&&(!prefs.optBoolean("askedAlerts")||shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS))){
+                prefs.put("askedAlerts",true);savePrefs()
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),12)
+            }
             else launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
         }else{
             prefs.put("notify",v);savePrefs();setupAlerts(v);configureChecks(prefs);engine.rebind();alertsPage()
@@ -236,6 +241,13 @@ fun MainActivity.alertsPage(){
     else if(!on)hint(box,"Allow notifications to set up delivery.")
     else{
         option(box,"Check for missed alerts","backgroundAlerts",true){configureChecks(prefs);alertsPage()}
+        if(prefs.checkAlerts()){
+            entry(box,"Zap",if(LiveAlerts.active)"Stop live alerts" else "Live alerts for 1 hour","Checks every 10s while away · Uses more battery",highlight){
+                val i=Intent(this,LiveAlerts::class.java)
+                if(LiveAlerts.active)stopService(i) else runCatching{startForegroundService(i)}.onFailure{toast("Android could not start live alerts")}
+                root.postDelayed({if(engine.visible&&screen=="Notifications")alertsPage()},350)
+            }
+        }
         hint(box,"Android schedules private checks about every 15 minutes or later. No files are downloaded. For faster alerts, pair your browser once and allow notifications there.")
         entry(box,"BellRing",if(linked)"Browser linked · pair again" else "Connect server alerts","Opens a one-time browser setup"){
             val n=Keys.bytes(32).hex()
@@ -292,7 +304,7 @@ fun MainActivity.sharePage(){
 }
 fun MainActivity.about(){
     val box=page("About KOX Chat")
-    box.addView(logo(70));box.addView(label("KOX Chat 2.8.3",22,true))
+    box.addView(logo(70));box.addView(label("KOX Chat 2.8.4",22,true))
     hint(box,"Native Android edition. Share a code to start an approval-only private chat or a group of up to 200 people.")
     section(box,"Privacy policy")
     hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. Room codes do not reveal your name or photo. Approved members can see your chat profile. Join requests share your name and birth date with the owner.")

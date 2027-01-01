@@ -301,6 +301,7 @@ fun MainActivity.refreshChat(){
                 else if(!links(m.str("text")))messageMenu(session,m)
             }
             card.setOnLongClickListener{if(seq==0L)queueOptions(m) else messageMenu(session,m);true}
+            if(seq>0&&room.ready())swipeReply(card,m)
             wrap.addView(card,WRAP,WRAP)
             if(animateNew&&position==lines.size+jobs.size-1&&(seq==0L||!mine)){
                 card.alpha=.65f;card.animate().alpha(1f).setDuration(140).start()
@@ -372,22 +373,24 @@ fun MainActivity.bookmark(s:J,m:J){
     val key=s.str("rid")
     val seq=m.getLong("seq")
         fun keep(){
-            withSaved{
+            fun work(){
                 if(m.has("file")&&!marked)toast("Saving a private copy…")
-                engine.read({runCatching{
+                engine.saveWork({runCatching{
                     if(marked)engine.saved.remove(engine.saved.ref(m))
                     else{
                         engine.saved.save(s,m)
                         db.get(key,seq.toString())?.let{db.message(key,it.put("star",true))}
                     }
-                }.isSuccess.also{engine.saved.lock()}}){ok->
-                    toast(if(!ok)"Could not save changes. Check storage and connection." else if(marked)"Removed from Saved" else "Saved on this device")
+                }.isSuccess}){ok->
+                    if(screen!="Saved"&&screen!="Saved preview")engine.saved.lock()
+                    toast(if(!ok)"Could not save changes. Check storage and connection." else if(marked)"Removed from Saved" else "Added to Saved")
                     if(screen=="Chat")refreshChat()
                     if(screen=="Saved"&&engine.saved.locked())home("Saved")
                 }
             }
+            if(marked||engine.saved.requiresUnlock())withSaved{work()} else work()
         }
-        if(m.has("file")&&!marked&&!media.full(m))confirm("Download to Saved?","Keep an independent copy on this device.","Download"){keep()} else keep()
+        keep()
 }
 fun MainActivity.review(p:J){
     val s=session
@@ -487,7 +490,7 @@ fun MainActivity.viewAttachment(s:J,m:J){
     actions.add("Open with" to {openWith(s,m)})
     options(m.str("name"),actions)
 }
-fun MainActivity.pdfPage(s:J,m:J,index:Int){
+fun MainActivity.pdfPage(s:J,m:J,index:Int,saved:Boolean=false){
     val source=screen
     val ticket=changed
     engine.read({
@@ -497,7 +500,7 @@ fun MainActivity.pdfPage(s:J,m:J,index:Int){
             descriptor.use{fd->
                 val out=java.io.FileOutputStream(file)
                 file.delete()
-                out.use{it.write(media.preview(s,m))}
+                out.use{it.write(if(saved)engine.saved.preview(m) else media.preview(s,m))}
                 android.system.Os.lseek(fd.fileDescriptor,0,android.system.OsConstants.SEEK_SET)
                 android.graphics.pdf.PdfRenderer(fd).use{pdf->
                     pdf.openPage(index).use{page->
@@ -512,23 +515,27 @@ fun MainActivity.pdfPage(s:J,m:J,index:Int){
         }finally{file.delete()}
     }){(bitmap,pages)->
         if(locked||screen!=source||changed!=ticket)return@read
-        clear("Preview");backAction={room(db.get("rooms",s.str("rid"))?:s)}
-        head("PDF preview",true,action("Download","Save to device"){saveAttachment(s,m)})
+        if(saved){
+            if(!engine.visible||engine.saved.locked())return@read
+            clear("Saved preview");backAction={home("Saved")}
+        }else{clear("Preview");backAction={room(db.get("rooms",s.str("rid"))?:s)}}
+        head("PDF preview",true,action("Download","Save to device"){if(saved)downloadSaved(m) else saveAttachment(s,m)})
         val box=content()
         box.addView(label(m.str("name"),16,true).pad(0,8))
+        if(saved)savedFileActions(box,m,false)
         box.addView(ImageView(this).apply{setImageBitmap(bitmap);adjustViewBounds=true;contentDescription="Page "+(index+1)},MATCH,WRAP)
         box.addView(row().apply{
-            addView(action("ChevronLeft","Previous page"){if(index>0)pdfPage(s,m,index-1)}.apply{isEnabled=index>0;alpha=if(isEnabled)1f else .3f})
+            addView(action("ChevronLeft","Previous page"){if(index>0)pdfPage(s,m,index-1,saved)}.apply{isEnabled=index>0;alpha=if(isEnabled)1f else .3f})
             addView(label("Page ${index+1} of $pages",14,true).apply{gravity=Gravity.CENTER}.flex())
-            addView(action("ChevronRight","Next page"){if(index+1<pages)pdfPage(s,m,index+1)}.apply{isEnabled=index+1<pages;alpha=if(isEnabled)1f else .3f})
+            addView(action("ChevronRight","Next page"){if(index+1<pages)pdfPage(s,m,index+1,saved)}.apply{isEnabled=index+1<pages;alpha=if(isEnabled)1f else .3f})
         })
     }
 }
-fun MainActivity.openPreview(s:J,m:J){
+fun MainActivity.openPreview(s:J,m:J,saved:Boolean=false){
     val name=m.str("name")
-    if(name.endsWith(".pdf",true))return pdfPage(s,m,0)
+    if(name.endsWith(".pdf",true))return pdfPage(s,m,0,saved)
     engine.read({
-        val data=media.preview(s,m)
+        val data=if(saved)engine.saved.preview(m) else media.preview(s,m)
         if(category(name) in listOf(16,128)){
             val o=BitmapFactory.Options().apply{inJustDecodeBounds=true}
             BitmapFactory.decodeByteArray(data,0,data.size,o)
@@ -538,8 +545,11 @@ fun MainActivity.openPreview(s:J,m:J){
             BitmapFactory.decodeByteArray(data,0,data.size,o) to ""
         }else null to String(data,0,minOf(64000,data.size),Charsets.UTF_8)
     }){(bitmap,text)->
-        if(screen!="Chat"||s.str("rid")!=rid)return@read
-        clear("Preview");backAction={room(db.get("rooms",s.str("rid"))?:s)}
+        if(locked||(if(saved)screen!="Saved" else screen!="Chat"||s.str("rid")!=rid))return@read
+        if(saved){
+            if(!engine.visible||engine.saved.locked())return@read
+            clear("Saved preview");backAction={home("Saved")}
+        }else{clear("Preview");backAction={room(db.get("rooms",s.str("rid"))?:s)}}
         head("Preview")
         val box=content()
         box.addView(label(name,17,true))
@@ -547,6 +557,36 @@ fun MainActivity.openPreview(s:J,m:J){
             setImageBitmap(bitmap);adjustViewBounds=true;contentDescription=name
         },MATCH,WRAP)
         else box.addView(label(text.ifBlank{"Preview unavailable"},15).apply{setTextIsSelectable(true)})
-        box.gap();box.addView(button("Save or open with…",true){saveAttachment(s,m)})
+        box.gap();if(saved)savedFileActions(box,m,false) else box.addView(button("Save or open with…",true){saveAttachment(s,m)})
+    }
+}
+
+@Suppress("ClickableViewAccessibility")
+private fun MainActivity.swipeReply(card:View,m:J){
+    val slop=ViewConfiguration.get(this).scaledTouchSlop
+    val threshold=dp(50)
+    var x=0f;var y=0f;var taken=false;var hit=false
+    card.setOnTouchListener{v,e->
+        val dx=x-e.rawX
+        when(e.actionMasked){
+            MotionEvent.ACTION_DOWN->{x=e.rawX;y=e.rawY;taken=false;hit=false}
+            MotionEvent.ACTION_MOVE->{
+                if(!taken&&dx>slop&&dx>1.6f*kotlin.math.abs(y-e.rawY)){
+                    taken=true;v.cancelLongPress();v.isPressed=false
+                    v.parent.requestDisallowInterceptTouchEvent(true)
+                }
+                if(taken){
+                    if(dx>=threshold&&!hit)v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    hit=dx>=threshold
+                    v.translationX=-dx.coerceIn(0f,dp(58).toFloat())
+                }
+            }
+            MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_UP->if(taken){
+                v.parent.requestDisallowInterceptTouchEvent(false)
+                if(prefs.optBoolean("motion",true))v.animate().translationX(0f).setDuration(115).start() else v.translationX=0f
+                if(hit&&e.actionMasked==MotionEvent.ACTION_UP&&dx>=threshold)replyTo(m)
+            }
+        }
+        taken
     }
 }

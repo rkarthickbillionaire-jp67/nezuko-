@@ -25,7 +25,7 @@ fun Context.openRoom(id:String):PendingIntent{
 }
 fun Context.setupAlerts(on:Boolean){
     getSystemService(JobScheduler::class.java).cancel(260)
-    if(!on||!allowed()){manager.cancelAll();getSystemService(JobScheduler::class.java).cancel(ALERT_JOB)}
+    if(!on||!allowed()){stopService(Intent(this,LiveAlerts::class.java));manager.cancelAll();getSystemService(JobScheduler::class.java).cancel(ALERT_JOB)}
 }
 fun J.protected()=optBoolean("lock")||has("pinHash")
 fun alertContent(prefs:J,category:String,title:String,body:String):Pair<String,String>?{

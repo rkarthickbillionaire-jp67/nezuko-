@@ -25,6 +25,21 @@ fun MainActivity.handleResult(code:Int,result:Int,data:Intent?){
     auth=false
     if(!locked)api.paused=false
     val export=if(code==22)db.get("local","export").also{db.remove("local","export")} else null
+    if(code==75){
+        val item=savedDownload;savedDownload=null
+        val uri=data?.data
+        if(result!=Activity.RESULT_OK||item==null||uri==null||uri.scheme!="content"||uri.authority==packageName+".attachments"||locked)return
+        withSaved{
+            engine.saveWork({runCatching{
+                val output=contentResolver.openOutputStream(uri,"w")?:error("Storage unavailable")
+                output.use{engine.saved.writeFile(item,it)}
+            }.isSuccess}){ok->
+                toast(if(ok)"Downloaded to device" else "Download failed. Check available space.")
+                if(screen=="Saved"&&engine.saved.protected())home("Saved")
+            }
+        }
+        return
+    }
     if(result!=Activity.RESULT_OK){fileRoom=null;pendingFile=null;return}
     if(code==70){unlockNow();return}
     if(code==74){

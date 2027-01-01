@@ -49,6 +49,7 @@ class ScreensTest {
             a.engine.enabled=false
             val testEngine=Engine(a.applicationContext,local)
             a.engine=testEngine
+            testEngine.visible=true
             testEngine.event={k,d->a.event(k,d)}
             val peer=uuid()
             val me=uuid()
@@ -121,7 +122,18 @@ class ScreensTest {
             render("actions",content.getChildAt(0))
             a.activeSheet!!.dismiss()
             testEngine.saved.save(room,local.get(key,"2")!!)
+            val file=sample.str("file")
+            val dir=testEngine.media.parts(file);dir.mkdirs()
+            dir.resolve("0").writeBytes(Keys.crypt(room.str("raw").un64(),"file:$file:0",jpg.toByteArray(),true))
+            dir.resolve("done").createNewFile()
+            testEngine.saved.save(room,sample.put("size",jpg.size()))
             a.home("Saved");finishRead();render("saved")
+            val savedRow=a.listBox!!.getChildAt(0)
+            a.refreshList();finishRead()
+            assertSame(savedRow,a.listBox!!.getChildAt(0))
+            a.openPreview(J(),testEngine.saved.entries().first{it.has("size")},true);finishRead()
+            assertEquals("Saved preview",a.screen)
+            a.onBackPressed();finishRead()
             a.room(room);finishRead()
             a.infoPage();render("room")
             a.home();finishRead();render("list")

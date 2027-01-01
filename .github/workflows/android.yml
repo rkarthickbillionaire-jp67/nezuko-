@@ -41,14 +41,14 @@ jobs:
           if unzip -Z1 unsigned.apk | grep 'version-control-info.textproto'; then
             zip -qd unsigned.apk META-INF/version-control-info.textproto
           fi
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f 4 unsigned.apk KOX-Chat-2.8.3-unsigned.apk
-          sha256sum KOX-Chat-2.8.3-unsigned.apk > KOX-Chat-2.8.3.sha256
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f 4 unsigned.apk KOX-Chat-2.8.4-unsigned.apk
+          sha256sum KOX-Chat-2.8.4-unsigned.apk > KOX-Chat-2.8.4.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: KOX-Chat-Android-2.8.3
+          name: KOX-Chat-Android-2.8.4
           path: |
-            KOX-Chat-2.8.3-unsigned.apk
-            KOX-Chat-2.8.3.sha256
+            KOX-Chat-2.8.4-unsigned.apk
+            KOX-Chat-2.8.4.sha256
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4
