@@ -51,6 +51,7 @@ class MainActivity:Activity(){
     var screen="Chats"
     var accent="#7264ED".color()
     var session=J()
+    var transfer:Transfer?=null
     var query=""
     var filter="All"
     var listBox:LinearLayout?=null
@@ -141,6 +142,7 @@ class MainActivity:Activity(){
     }
     override fun onPause(){rememberDraft();engine.enabled=false;engine.visible=false;engine.typing=0;super.onPause()}
     override fun onStop(){
+        if(transfer!=null&&!locked)settingsPage()
         imagePool.evictAll()
         promptSignal?.cancel();promptSignal=null
         if(engine.saved.protected()){
@@ -261,6 +263,8 @@ class MainActivity:Activity(){
         return view
     }
     fun clear(dest:String){
+        transfer?.stop();transfer=null
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         rememberDraft()
         currentFocus?.let{getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
         activeSheet?.dismiss();screenDialog?.dismiss();screenDialog=null;backAction=null

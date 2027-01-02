@@ -379,6 +379,7 @@ fun MainActivity.bookmark(s:J,m:J){
                     if(marked)engine.saved.remove(engine.saved.ref(m))
                     else{
                         engine.saved.save(s,m)
+                        if(m.has("file")&&m.str("sender")!=s.str("id")&&media.full(m))engine.acknowledge(m)
                         db.get(key,seq.toString())?.let{db.message(key,it.put("star",true))}
                     }
                 }.isSuccess}){ok->

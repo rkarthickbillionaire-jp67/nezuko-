@@ -197,6 +197,11 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
         context.manager.cancel(rid,261)
         emit("update",rid)
     }
+    fun quiesce(){
+        serial.submit{}.get(25,TimeUnit.SECONDS)
+        vaultWorker.submit{}.get(25,TimeUnit.SECONDS)
+        check(active.isEmpty()&&db.list("out",1).isEmpty()){"Finish queued sends first"}
+    }
     fun forget(rid:String){
         db.remove("notified",rid)
         AttachmentProvider.clear(rid)
@@ -373,7 +378,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
                 val env=obj("sender" to m.str("sender"),"payload" to x.str("payload"),"client_id" to m.str("mid"))
                 val d=api.decode(s,env)
                 m.put("text",d.str("text")).put("version",x.optLong("version"))
-                if(m.str("sender")!=s.str("id"))acknowledge(m)
+
                 if(seq==s.optLong("after"))s.put("last",m.preview())
             }
             "react","vote"->{
@@ -385,6 +390,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
             }
         }
         db.message(rid,m)
+        if(x.str("kind")=="edit"&&m.str("sender")!=s.str("id"))acknowledge(m)
     }
     fun sync(s:J){
         val rid=s.str("rid")
@@ -406,7 +412,7 @@ class Engine(val context:Context,val db:Store=Store(context),val api:Api=Api()){
                     }
                 }
             }
-            if(v.optInt("android")>284&&checked==0L){checked=now();emit("updateAvailable")}
+            if(v.optInt("android")>290&&checked==0L){checked=now();emit("updateAvailable")}
             if(s.optBoolean("onlineAlerts")&&!s.optBoolean("muted")&&!activeRoom){
                 val person=s.arr("people").rows().firstOrNull{it.str("id")!=s.str("id")&&it.optBoolean("online")&&oldState[it.str("id")]==false}
                 if(person!=null)alert(s,"online",s.nameOf(person.str("id"))+" is online")

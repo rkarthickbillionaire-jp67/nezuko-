@@ -1,10 +1,10 @@
-# KOX Chat for Android · 2.8.4
+# KOX Chat for Android · 2.9.0
 
 Native Kotlin app for Android 8.0 and newer. Android views render the entire app. The client contacts the KOX Chat Vercel API over HTTPS. Neon and media credentials stay on the server. The repository contains the Android client only. Keep the Vercel Git deployment setting disabled for this repository so Android builds do not replace the website.
 
 ## Upgrading from 2.7
 
-The 2.8.4 release uses the same application ID, `chat.kox.mobile`, with version code 284. Install the signed build over the official signed 2.7 or 2.8 release. Keep your app data. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
+The 2.9.0 release uses the same application ID, `chat.kox.mobile`, with version code 290. Install the signed build over the official signed 2.7 or 2.8 release. Keep your app data. The temporary signing key generated on the GitHub runner for 2.6 is unavailable. Android will reject an in-place installation over that build. Uninstalling deletes local chats, encrypted media and keys. Keep 2.6 if you need them. Save important files and room codes first. Rejoining by code needs approval and does not recover local messages or owner rights. Full direct chats may require a new room.
 
 ## Release build
 
@@ -36,7 +36,7 @@ Normal mode targets one-second foreground checks, with active-room priority, bat
 
 Power mode reduces foreground checks to about every three seconds. It stops polling and pauses network activity when the app leaves the foreground. Enable it while online and wait for server disconnection before closing if browser alerts were linked. Pending changes are retried in the foreground. Alerts already sent to the browser may still arrive.
 
-## Local history in 2.8.4
+## Local history in 2.9.0
 
 Ending a chat closes the server room. Open the original chat in the list to read the messages and downloaded attachments already on this Android device. A message removed by an admin stays marked as a local copy. The server cannot restore missed files or data cleared from the device. Download important attachments before the server deadline. To remove a closed conversation, open its settings and choose Remove local chat.
 
@@ -52,13 +52,13 @@ Saved copies are independent of chat and server retention. Optional PIN (4 or mo
 
 JVM and Robolectric tests cover queued message ordering, power mode, encrypted file export, pairing validation, key agreement, authenticated messages, file rules, screen navigation, layouts, notification privacy and routing, PINs, date checks and encrypted local history. Rendered screens are in app/build/screens and use fictional sample messages. Tests do not contact production or emulate a physical phone’s hardware keystore. Validate battery behavior, large files, different screen sizes, accessibility and interrupted transfers on devices before distributing a release build.
 
-## Conversation controls in 2.8.4
+## Conversation controls in 2.9.0
 
 Tap the info icon or hold a message to see reactions, Reply, Save, Copy, sent time, available read times and more actions. Tap a highlighted reaction again to remove it. Saved bookmarks are separate from Save on a file card. Save writes a copy to the selected folder. Open with gives the chosen app temporary read access to a single attachment. That app can retain a copy.
 
 The active conversation reuses rows during presence, typing and read updates. Navigation and the compose area stay still. The Latest button returns to the end of a conversation. APK updates keep the same application identity.
 
-## Saved and live alerts in 2.8.4
+## Saved and live alerts in 2.9.0
 
 Open Saved settings to remove the separate lock, manage device biometrics, or require unlocking before saving. By default the bookmark action can seal new copies using a public key even while reading is locked. Unlock an older protected collection once to enable this. Preview, Share and Open with work from Saved even if the source chat was removed. Download alone writes to a user-selected external location.
 

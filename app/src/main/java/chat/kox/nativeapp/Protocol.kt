@@ -53,6 +53,7 @@ object Keys {
         val secret=KeyAgreement.getInstance("ECDH").run{init(priv);doPhase(pk,true);generateSecret()}
         return mac(mac(s.getString("rid").bytes(),secret),"KOX invite v1".bytes()+byteArrayOf(1))
     }
+    fun dayKey(key:ByteArray,header:String)=mac(key,("KOX message key/"+header).bytes())
     fun crypt(key:ByteArray,aad:String,b:ByteArray,encrypt:Boolean):ByteArray{
         require(key.size==32)
         val iv=if(encrypt)bytes(12) else b.copyOfRange(0,12)
@@ -66,7 +67,11 @@ object Keys {
         return if(size==result.size)result else result.copyOf(size)
     }
     fun seal(key:ByteArray,purpose:String,v:Any)=crypt(key,purpose,(if(v is String)J.quote(v) else v.toString()).bytes(),true).b64()
-    fun open(key:ByteArray,purpose:String,v:String)=JSONTokener(String(crypt(key,purpose,v.un64(),false),Charsets.UTF_8)).nextValue()
+    fun open(key:ByteArray,purpose:String,v:String):Any{
+        val daily=purpose.startsWith("msg:")&&v.startsWith("KOXdayV1")&&v.length>=56&&v.substring(8,16).all{it in '0'..'9'}
+        val plain=if(daily)crypt(dayKey(key,v.take(16)),purpose,v.drop(16).un64(),false) else crypt(key,purpose,v.un64(),false)
+        return JSONTokener(String(plain,Charsets.UTF_8)).nextValue()
+    }
     fun fingerprint(s:J)=MessageDigest.getInstance("SHA-256").digest(s.getString("raw").un64()).hex().take(24).uppercase().chunked(4).joinToString(" ")
 }
 
@@ -137,12 +142,12 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
         call("decide",q,s)
     }
     fun sync(s:J,active:Boolean,typing:Boolean):J{
-        val q=obj("compact" to true,"roster" to s.str("roster"),"active" to active,"typing" to typing,"after" to s.optLong("after"),"activity" to s.optLong("activity"),
+        val q=obj("daily" to true,"compact" to true,"roster" to s.str("roster"),"active" to active,"typing" to typing,"after" to s.optLong("after"),"activity" to s.optLong("activity"),
             "seen" to if(active&&s.optBoolean("reads",true))s.optLong("after") else 0,
             "hasRoomKey" to s.has("raw"),"hasGroup" to s.has("group"),"groupRev" to s.optInt("groupRev",-1))
         val v=call("sync",q,s)
         require(v.getString("pub")==s.str("hostPub")){"Owner key changed. Access paused."}
-        s.put("state",v.str("state"))
+        s.put("daily",v.optBoolean("daily")).put("state",v.str("state"))
         if(v.str("state") !in listOf("host","accepted"))return v
         val raw=if(s.has("raw"))s.str("raw") else Keys.open(Keys.pair(s,v.str("pub")),"room:"+s.str("id"),v.getString("envelope")) as String
         val k=raw.un64()
@@ -167,7 +172,11 @@ open class Api(private val endpoint:String="https://kox-chat.vercel.app/api/chat
     }
     fun flags(t:String)=(if(Regex("""(?i)(https?://|www\.|[\w-]+\.[a-z]{2,})""").containsMatchIn(t))4 else 0) or
         (if(t.any{it.isHighSurrogate()||it.code in 0x2600..0x27bf})8 else 0)
-    fun encode(s:J,data:J,file:String="")=Keys.seal(s.getString("raw").un64(),"msg:"+s.str("rid")+":"+s.str("id")+":"+file,data)
+    fun encode(s:J,data:J,file:String=""):String{
+        val raw=s.getString("raw").un64()
+        val header=if(s.optBoolean("daily"))"KOXdayV1"+(now()/86400000).toString().padStart(8,'0') else ""
+        return header+Keys.seal(if(header.isEmpty())raw else Keys.dayKey(raw,header),"msg:"+s.str("rid")+":"+s.str("id")+":"+file,data)
+    }
     open fun send(s:J,d:J):J{
         val file=d.str("file")
         val q=obj("payload" to encode(s,d,file),"clientId" to d.getString("mid"),"poll" to d.has("poll"),

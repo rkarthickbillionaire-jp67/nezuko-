@@ -167,6 +167,28 @@ class SavedBox(val db:Store,val media:Media){
         results=null
         db.remove("stars",ref)
     }
+    @Synchronized fun restore(m:J,read:(Int)->ByteArray){
+        val ref=m.getString("ref")
+        id(ref.substringBefore('/'));require(ref.matches(Regex("[0-9a-f-]{36}/[0-9]+")))
+        check(!locked()&&db.get("kept",ref)==null)
+        val master=key()
+        if(m.has("size")){
+            fileName(m.getString("name"))
+            val size=m.getLong("size")
+            require(size in 1..MAX_FILE)
+            val dir=File(base,ref);dir.mkdirs()
+            for(i in 0 until ((size+BLOCK-1)/BLOCK).toInt()){
+                val b=read(i)
+                check(b.size.toLong()==minOf(BLOCK.toLong(),size-i.toLong()*BLOCK))
+                if(i==0)check(!(b.size>1&&b[0]==77.toByte()&&b[1]==90.toByte()))
+                File(dir,"$i").writeBytes(Keys.crypt(master,"saved:$ref:$i",b,true))
+                check(part(ref,i,master).contentEquals(b))
+            }
+        }
+        db.put("kept",ref,obj("ref" to ref,"box" to Keys.seal(master,"saved:$ref",m)))
+        results=null
+        check(db.get("kept",ref)!=null)
+    }
     @Synchronized fun migrate(){
         for(m in db.list("stars",Int.MAX_VALUE)){
             val s=db.get("rooms",m.str("rid"))?:J()

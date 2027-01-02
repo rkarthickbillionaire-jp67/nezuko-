@@ -50,6 +50,7 @@ fun MainActivity.settingsPage(){
     entry(first,"ShieldCheck","Privacy & security","Chat lock, typing and previews",teal){security()}
     entry(first,"Bell","Notifications","Categories, sounds and server alerts",blue){alertsPage()}
     entry(first,"Zap","Power mode",if(prefs.optBoolean("power"))"On · foreground only" else "Off · manage background activity",teal){powerPage()}
+    entry(first,"Send","KOX Transfer","Move chats and files to another device",teal){transferPage()}
     entry(first,"HardDrive","Files & storage","Downloads and local media",rose){storage()}
     entry(first,"Bookmark","Saved messages","View files, messages and ZIP exports"){home("Saved")}
     entry(first,"LockKeyhole","Saved settings","PIN, biometrics and one-tap saving"){withSaved{savedOptions()}}
@@ -61,7 +62,7 @@ fun MainActivity.settingsPage(){
     entry(second,"Menu","Explore features","Find tools and shortcuts"){featureGuide()}
     entry(second,"Info","About, privacy and terms",tint=blue){about()}
     entry(second,"Database","Data controls",tint=rose){dataPage()}
-    box.gap(12);hint(box,"KOX Chat 2.8.4   ·   Native Android");box.gap(12)
+    box.gap(12);hint(box,"KOX Chat 2.9.0   ·   Native Android");box.gap(12)
     tabs()
 }
 fun MainActivity.appearance(){
@@ -271,7 +272,7 @@ fun MainActivity.storage(){
     val box=page("Files & storage")
     val usage=label("Checking storage…",18,true);box.addView(usage)
     engine.read({File(filesDir,"parts").walkTopDown().filter{it.isFile}.sumOf{it.length()}}){usage.text=android.text.format.Formatter.formatFileSize(this,it)+" of cached media"}
-    hint(box,"Server copies expire after 24 hours once delivered, or after 48 hours if still undelivered. Local history stays here.")
+    hint(box,"Server content clears after everyone saves their copy, or after 48 hours. Local history stays here.")
     entry(box,"HardDriveDownload","Manual downloads","Only files you choose are downloaded"){manageData()}
     hint(box,"Files up to 1 GB each. APK and EXE files are blocked. Save a file to open it with another Android app.")
     entry(box,"Database","Manage local history"){manageData()}
@@ -304,7 +305,7 @@ fun MainActivity.sharePage(){
 }
 fun MainActivity.about(){
     val box=page("About KOX Chat")
-    box.addView(logo(70));box.addView(label("KOX Chat 2.8.4",22,true))
+    box.addView(logo(70));box.addView(label("KOX Chat 2.9.0",22,true))
     hint(box,"Native Android edition. Share a code to start an approval-only private chat or a group of up to 200 people.")
     section(box,"Privacy policy")
     hint(box,"Your phone encrypts messages and files before upload. Members can save content. The service handles routing information, room membership and timestamps. Room codes do not reveal your name or photo. Approved members can see your chat profile. Join requests share your name and birth date with the owner.")
